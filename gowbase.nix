@@ -7,6 +7,18 @@ let
     allowUnfree = true; # rpcs3 (and friends) carry unfree meta licenses
     config = {
       replaceStdenv = { pkgs }: noDev (noDocs pkgs.stdenv);
+      # bison's installcheck runs the counterexample suite with a
+      # WALL-CLOCK time limit (src/counterexample.c: time(NULL), 5.0s
+      # cap). Under the concurrent load of a full rebuild, sub-problems
+      # exceed the limit and emit "time limit exceeded: <t>", changing
+      # the test output: test 270 ("Null nonterminals") fails
+      # intermittently (hit on the i686 build). Upstream already
+      # disabled the plain doCheck for this suite ("install check
+      # largely executes the same test suite"); the installcheck adds
+      # nothing to the image, so skip it.
+      packageOverrides = pkgs: {
+        bison = pkgs.bison.overrideAttrs { doInstallCheck = false; };
+      };
     };
     overlays = [
       (import ./overlays/xenia-edge-overlay.nix)
