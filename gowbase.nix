@@ -1,9 +1,15 @@
 let
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
+  # v8: global stdenv strip via replaceStdenv (not plain overlays — see headers).
+  noDocs = import ./overlays/no-docs.nix;
+  noDev = import ./overlays/no-dev.nix;
   pkgs0 = import nixpkgs {
     allowUnfree = true; # rpcs3 (and friends) carry unfree meta licenses
+    config = {
+      replaceStdenv = { pkgs }: noDev (noDocs pkgs.stdenv);
+    };
     overlays = [
-	(import ./overlays/xenia-edge-overlay.nix)
+      (import ./overlays/xenia-edge-overlay.nix)
 	(import ./overlays/eden-overlay.nix)
 	(import ./overlays/eden-overlay-hash.nix)
 	(import ./overlays/dolphin-emu-overlay.nix)
