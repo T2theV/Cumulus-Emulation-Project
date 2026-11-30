@@ -187,7 +187,6 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.vulkan-loader
     pkgs.coreutils
     pkgs.curl
-    pkgs.ffmpeg
     pkgs.jq
     pkgs.dbus
     pkgs.libGLU
