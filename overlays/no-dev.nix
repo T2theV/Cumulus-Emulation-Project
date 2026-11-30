@@ -56,7 +56,7 @@ stdenv: stdenv // {
             base = builtins.removeAttrs attrs [
               "noDevStrip" "keepDevHeaders" "keepCmake"
             ];
-            headerCmd = if keepHeaders then ":" else "rm -rf \\\"$out/include\\\"";
+            headerCmd = if keepHeaders then ":" else "rm -rf \"$out/include\"";
             cmakeCmd = if keepCmake then ":" else "find \"$out\" \\( -name '*.cmake' -o -name '*.cmake.in' \\) -delete";
             stripCmd = ''
               for outputName in $(getAllOutputNames); do
