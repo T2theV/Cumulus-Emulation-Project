@@ -184,11 +184,6 @@ in pkgs.dockerTools.buildLayeredImage {
 
 
     pkgs.mesa
-    # pkgs.mesa.opencl
-    # pkgs.mesa.cross_tools
-    # pkgs.mesa.spirv2dxil
-    # pkgs.egl-gbm
-    pkgs.vulkan-headers
     pkgs.vulkan-loader
     pkgs.coreutils
     pkgs.curl
@@ -226,7 +221,6 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.xdg-desktop-portal
     pkgs.xdg-desktop-portal-gtk
     pkgs.mako
-    pkgs.systemd
     pkgs.fontconfig
 
     # Internet access: ping, DNS lookup, and CA certificates for TLS
