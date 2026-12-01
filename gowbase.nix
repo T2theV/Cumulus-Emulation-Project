@@ -215,11 +215,7 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.strace
     pkgs.xcb-util-cursor
     pkgs.gamescope
-    pkgs.xdpyinfo
     pkgs.xkbcomp
-    pkgs.xdg-desktop-portal
-    pkgs.xdg-desktop-portal-gtk
-    pkgs.mako
     pkgs.fontconfig
 
     # Internet access: ping, DNS lookup, and CA certificates for TLS
