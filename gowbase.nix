@@ -182,30 +182,31 @@ in pkgs.dockerTools.buildLayeredImage {
     chmod 1777 $out/tmp
   '')
 
-
+	#driver
     pkgs.mesa
     pkgs.vulkan-loader
     pkgs.coreutils
+
+	#debug
+    pkgs.clinfo
+    pkgs.vulkan-tools
+    pkgs.strace
+
+	# Other needs
     pkgs.curl
     pkgs.jq
     pkgs.dbus
-    pkgs.libGLU
-    pkgs.libdrm
-    pkgs.p7zip
-    pkgs.wget
-    pkgs.clinfo
-    pkgs.vulkan-tools
-    pkgs.libusb1
     pkgs.xz
+    pkgs.wget
+    pkgs.p7zip
+
+	#GOW Needs
     pkgs.gosu
     pkgs.gnused
     pkgs.getent
-    pkgs.coreutils
     pkgs.shadow
-    pkgs.glibc
     pkgs.foot
     pkgs.findutils
-    pkgs.strace
     pkgs.gamescope
     pkgs.fontconfig
 
