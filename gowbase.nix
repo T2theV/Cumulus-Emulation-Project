@@ -190,12 +190,8 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.jq
     pkgs.dbus
     pkgs.libGLU
-    pkgs.gtk3
-    pkgs.sdl2-compat
     pkgs.libdrm
     pkgs.p7zip
-    pkgs.qt5.qtbase
-    pkgs.qt6.qtbase
     pkgs.wget
     pkgs.clinfo
     pkgs.vulkan-tools
@@ -207,15 +203,10 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.coreutils
     pkgs.shadow
     pkgs.glibc
-    pkgs.xwayland
     pkgs.foot
-    pkgs.libxcb-cursor
-    pkgs.qt6.qtwayland    
     pkgs.findutils
     pkgs.strace
-    pkgs.xcb-util-cursor
     pkgs.gamescope
-    pkgs.xkbcomp
     pkgs.fontconfig
 
     # Internet access: ping, DNS lookup, and CA certificates for TLS
