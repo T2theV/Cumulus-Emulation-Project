@@ -37,14 +37,43 @@ final: prev:
       "-DCPMUTIL_FORCE_SYSTEM:BOOL=OFF"
       "-Djacinth_CUSTOM_DIR=${final.jacinthSrc}"
       "-Dhydrocarbon_CUSTOM_DIR=${final.hydrocarbonSrc}"
+      # Upstream default is OFF; nixpkgs forces ON. The flag only
+      # selects the QtWebEngine web-applet UI (440 MB of Chromium),
+      # not the emulator core. Last -D on the command line wins.
+      "-DYUZU_USE_QT_WEB_ENGINE=OFF"
     ];
-    buildInputs = old.buildInputs ++ [
+    # qt6.qtwebengine is in nixpkgs's buildInputs unconditionally;
+    # filter it so it (and its nss/nspr/pulseaudio stack) leaves the
+    # image closure. Pure-Nix filter: lib is not in scope in overlay
+    # files, and builtins.lib does not exist (nixpkgs's lib is a
+    # package-set attribute, not a builtin).
+    # Predicate matches by pname: in current nixpkgs the list
+    # elements are package sets (splicing rewrite), not plain
+    # store paths, so identity comparison against prev.qt6.qtwebengine
+    # does not hold. makeDerivation's checkDependencyList accepts
+    # only strings/paths/derivation-sets (isSingularDependency), so
+    # the filter keeps exactly those minus qtwebengine. Splicing
+    # markers are sets whose `type` attribute is false (or missing) —
+    # in nixos-unstable worlds mid-splicing-refactor the raw list
+    # contains them; note `e.type or "<x>"` cannot detect them, since
+    # `false or "<x>"` = "<x>" — test `type == "derivation"` exactly.
+    # MUST be builtins.filter (not a head/tail recursion): the spliced
+    # list is order-sensitive — head/tail recursion materializes it as
+    # 72 junk elements (typeless sets, false), builtins.filter keeps
+    # the clean 32-element representation.
+    buildInputs = let
+      nameOf = p: if builtins.isString p then p else (p.pname or "");
+      keep = p:
+        if builtins.isString p || builtins.isPath p
+        then nameOf p != "qtwebengine"
+        else (p.type or null == "derivation") && nameOf p != "qtwebengine";
+    in builtins.filter keep (old.buildInputs ++ [
       final.zbicSrc
       final.jacinthSrc
       final.hydrocarbonSrc
       prev.sdl3
       prev.cpm-cmake
-    ];
+    ]);
     nativeBuildInputs = old.nativeBuildInputs ++ [
         final.zbicSrc
         prev.sdl3

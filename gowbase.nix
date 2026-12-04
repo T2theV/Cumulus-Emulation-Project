@@ -1,6 +1,8 @@
 let
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
-  pkgs = import nixpkgs { overlays = [
+  pkgs0 = import nixpkgs {
+    allowUnfree = true; # rpcs3 (and friends) carry unfree meta licenses
+    overlays = [
 	(import ./overlays/xenia-edge-overlay.nix)
 	(import ./overlays/eden-overlay.nix)
 	(import ./overlays/eden-overlay-hash.nix)
@@ -15,6 +17,67 @@ let
 	(import ./overlays/rpcs3-overlay.nix)
 	(import ./overlays/rpcs3-overlay-hash.nix)
  ];};
+
+ # Mesa's libgallium links libLLVM.so unconditionally (VA state
+ # tracker), so the full -lib output (~551 MB, mostly static .a
+ # archives) would otherwise enter the image via mesa's RUNPATH.
+ # These slim derivations keep the EXACT names of the original outputs
+ # ("llvm-21.1.8-lib" / "llvm-21.1.8-dev"), so their store paths are
+ # byte-identical in length to the originals: llvm-config is a prebuilt
+ # ELF with the original paths baked into .rodata, and replacing a path
+ # with a differently-lengthed string shifts section offsets and
+ # corrupts the binary. Same-length replacement keeps it intact.
+ slimLibllvm = pkgs0.stdenv.mkDerivation {
+   pname = "llvm"; version = "${pkgs0.llvmPackages.libllvm.version}-lib";
+   nativeBuildInputs = [ pkgs0.gnused ];
+   unpackPhase = "true";
+   buildPhase = ''
+     T=$(mktemp -d)
+     cp -r ${pkgs0.lib.getLib pkgs0.llvmPackages.libllvm}/lib $T/lib
+     chmod -R u+w $T/lib
+     find $T/lib -name '*.a' -delete
+     # The copied .so files carry the ORIGINAL -lib store path baked
+     # into their RUNPATH (libLTO/LLVMgold/libRemarks link
+     # libLLVM.so.21.1 from their own directory). Unrepointed, nix
+     # records the original -lib as a runtime reference of THIS output
+     # and the whole 551 MB original enters the image. Same-length
+     # replacement, same trick as slimDevllvm below.
+     find $T/lib -type f -exec sed -i \
+       "s|${pkgs0.lib.getLib pkgs0.llvmPackages.libllvm}|$out|g" {} +
+     mkdir -p $out
+     mv $T/lib $out/
+   '';
+   installPhase = "true";
+ };
+ slimDevllvm = pkgs0.stdenv.mkDerivation {
+   pname = "llvm"; version = "${pkgs0.llvmPackages.libllvm.version}-dev";
+   nativeBuildInputs = [ pkgs0.gnused slimLibllvm ];
+   unpackPhase = "true";
+   buildPhase = ''
+     T=$(mktemp -d)
+     cp -r ${pkgs0.lib.getDev pkgs0.llvmPackages.libllvm}/bin $T/bin
+     cp -r ${pkgs0.lib.getDev pkgs0.llvmPackages.libllvm}/lib $T/lib
+     cp -r ${pkgs0.lib.getDev pkgs0.llvmPackages.libllvm}/include $T/include
+     chmod -R u+w $T
+     # Repoint every baked-in store path (llvm-config ELF + cmake text +
+     # headers); both replacements are same-length by construction.
+     find $T -type f -exec sed -i \
+       "s|${pkgs0.lib.getLib pkgs0.llvmPackages.libllvm}|${slimLibllvm}|g; s|${pkgs0.lib.getDev pkgs0.llvmPackages.libllvm}|$out|g" {} +
+     mkdir -p $out
+     mv $T/bin $T/lib $T/include $out/
+   '';
+   installPhase = "true";
+ };
+ mesaSlim = pkgs0.mesa.override {
+   llvmPackages = pkgs0.llvmPackages // { libllvm = slimDevllvm; };
+ };
+ # Inject the slim mesa into the package set as a constant. A plain
+ # overlay (mesa = prev.mesa.override {...}) infinite-recurses in this
+ # nixpkgs: the override body forces prev.mesa, whose stdenv resolution
+ # walks back through the same fixed point. Computing the drv above
+ # (outside the fixed point) and injecting a constant sidesteps that.
+ # Every pkgs.* below now resolves mesa dependents against mesaSlim.
+ pkgs = pkgs0.extend (final: prev: { mesa = mesaSlim; });
   # Mesa's Vulkan ICD manifests live in $mesa/share/vulkan/icd.d, which
   # the Vulkan loader never searches: this loader generation searches XDG
   # locations ($HOME/.config/vulkan/icd.d first, then the XDG_CONFIG_DIRS
@@ -32,15 +95,14 @@ let
   # resolves to a different /nix/store hash: a static copy of the script
   # (as previously shipped under supporting_files/gow/opt/) bakes in
   # store paths that are no longer present in the image, leaving
-  # /run/opengl-driver, the Vulkan ICD and the locale-archive symlinks
-  # dangling. ${pkgs.mesa} / ${pkgs.glibcLocales} are interpolated at
-  # evaluation time, so the paths in the script always match the
-  # revision this file resolves to. The "opt" content below installs it
-  # as /opt/gow/fix-gpu-renderer.sh, which entrypoint.sh sources.
+  # /run/opengl-driver and the Vulkan ICD symlinks dangling.
+  # ${pkgs.mesa} is interpolated at evaluation time, so the paths in
+  # the script always match the revision this file resolves to. The
+  # "opt" content below installs it as /opt/gow/fix-gpu-renderer.sh,
+  # which entrypoint.sh sources.
   fix-gpu-renderer = pkgs.writeScript "fix-gpu-renderer.sh" ''
     #!/bin/bash
     MESA=${pkgs.mesa}
-    GLIBC_LOCALES=${pkgs.glibcLocales}
     mkdir -p /home/retro/.config/vulkan/icd.d /etc/glvnd/egl_vendor.d
     ln -sf "$MESA/share/vulkan/icd.d/radeon_icd.x86_64.json" \
           /home/retro/.config/vulkan/icd.d/radeon_icd.x86_64.json
@@ -51,14 +113,12 @@ let
     mkdir -p /tmp
     chmod 1777 /tmp
     mkdir -p /dev/input
-    ln -s "$GLIBC_LOCALES/lib" /usr
-    export LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
   '';
 
 #  dol_retro = import ./emus/dolphin.nix;
 in pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
-  tag = "latest";
+  tag = "smaller";
   contents = [ 
   (pkgs.runCommand "entrypoint" {} ''
     mkdir -p $out
@@ -100,7 +160,7 @@ in pkgs.dockerTools.buildLayeredImage {
     # so make the copied tree writable before adding fix-gpu-renderer.sh below.
     chmod -R u+w $out
     # fix-gpu-renderer.sh is generated at evaluation time (see above) so
-    # its MESA/glibc-locales store paths always match this build's
+    # its MESA store path always matches this build's
     # nixpkgs revision — it cannot be a static file here.
     cp ${fix-gpu-renderer} $out/opt/gow/fix-gpu-renderer.sh
   '')
@@ -122,57 +182,33 @@ in pkgs.dockerTools.buildLayeredImage {
     chmod 1777 $out/tmp
   '')
 
-
+	#driver
     pkgs.mesa
-    pkgs.mesa.opencl
-    pkgs.mesa.cross_tools
-    pkgs.mesa.spirv2dxil
-    pkgs.egl-gbm
-    pkgs.vulkan-headers
     pkgs.vulkan-loader
     pkgs.coreutils
-    pkgs.curl
-    pkgs.ffmpeg
-    pkgs.jq
-    pkgs.dbus
-    pkgs.libGLU
-    pkgs.gtk3
-    pkgs.sdl2-compat
-    pkgs.libdrm
-    pkgs.p7zip
-    pkgs.qt5.qtbase
-    pkgs.qt6.qtbase
-    pkgs.wget
-    pkgs.x11docker
+
+	#debug
     pkgs.clinfo
     pkgs.vulkan-tools
-    pkgs.libusb1
+    pkgs.strace
+
+	# Other needs
+    pkgs.curl
+    pkgs.jq
+    pkgs.dbus
     pkgs.xz
+    pkgs.wget
+    pkgs.p7zip
+
+	#GOW Needs
     pkgs.gosu
     pkgs.gnused
     pkgs.getent
-    pkgs.coreutils
     pkgs.shadow
-    pkgs.glibc
-    pkgs.xwayland
     pkgs.foot
-    pkgs.libxcb-cursor
-    pkgs.qt6.qtwayland    
     pkgs.findutils
-    pkgs.strace
-    pkgs.xcb-util-cursor
     pkgs.gamescope
-    pkgs.waybar
-    pkgs.sway
-    pkgs.mangohud
-    pkgs.xdpyinfo
-    pkgs.xkbcomp
-    pkgs.xdg-desktop-portal
-    pkgs.xdg-desktop-portal-gtk
-    pkgs.mako
-    pkgs.systemd
     pkgs.fontconfig
-    pkgs.glibcLocales
 
     # Internet access: ping, DNS lookup, and CA certificates for TLS
     pkgs.iputils        # ping (iputils)
@@ -215,7 +251,7 @@ in pkgs.dockerTools.buildLayeredImage {
       "TZ=America/Chicago" 
       "NEEDRESTART_SUSPEND=1"
       "LANG=en_US.UTF-8"
-      "QT_QPA_PLATFORM=wayland-egl"
+      "QT_QPA_PLATFORM=xcb"
     ];
   };
   
