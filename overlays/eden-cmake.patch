@@ -13,3 +13,19 @@ diff --git a/externals/CMakeLists.txt b/externals/CMakeLists.txt
  add_library(zbic::zbic ALIAS zbic)
  
  # ItaniumDemangle (Windows only)
+@@ -203,6 +203,15 @@
+ endif()
+ endif()
+ 
++# sirit's system CMake config only exports its own include dir, not the
++# SPIRV-Headers it needs (sirit.h includes <spirv/unified1/spirv.hpp11>).
++# Upstream links SPIRV-Headers::SPIRV-Headers only into reshadefx (disabled
++# here), so shader_recompiler - which links sirit - never sees it. Add the
++# include dir globally so every target (incl. C++20 module compiles) resolves it.
++if(DEFINED SPIRV_HEADERS_INCLUDE_DIR AND IS_DIRECTORY ${SPIRV_HEADERS_INCLUDE_DIR})
++    include_directories(SYSTEM ${SPIRV_HEADERS_INCLUDE_DIR})
++endif()
++
+ # reshadefx
+ if (ENABLE_RESHADE)
+     AddJsonPackage(NAME reshade DOWNLOAD_ONLY)
