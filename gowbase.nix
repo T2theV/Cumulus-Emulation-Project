@@ -14,6 +14,7 @@ let
 	(import ./overlays/rmg-overlay-hash.nix)
 	(import ./overlays/rpcs3-overlay.nix)
 	(import ./overlays/rpcs3-overlay-hash.nix)
+	(import ./overlays/cemu-overlay.nix)
  ];};
   # Mesa's Vulkan ICD manifests live in $mesa/share/vulkan/icd.d, which
   # the Vulkan loader never searches: this loader generation searches XDG
@@ -197,6 +198,7 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.xemu
     pkgs.rmg
     pkgs.pcsx2
+    pkgs.cemu
 
     pkgs.pegasus-frontend
 
