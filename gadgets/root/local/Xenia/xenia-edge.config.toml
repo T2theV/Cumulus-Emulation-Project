@@ -532,7 +532,7 @@ staging_mode = false                              	# Enables preview mode in das
 
 
 [Linux]
-use_gamemode = false                              	# Use Feral GameMode when launching games in separate processes.
+use_gamemode = true                              	# Use Feral GameMode when launching games in separate processes.
                                                   	# GameMode must be installed on your system for this to work.
 
 use_mangohud = false                              	# Enable MangoHUD overlay when launching games in separate processes.
