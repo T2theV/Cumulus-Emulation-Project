@@ -13,11 +13,11 @@ final: prev:
     # but nixpkgs pins fmt_9 + wxwidgets_3_2 — drop those and use fmt_12 + wxwidgets_3_3.
     buildInputs = builtins.filter
       (d: let n = baseNameOf d; in
-        !(n matches "^fmt-9" || n matches "^wxwidgets-3\.2"))
+        !(n match "^fmt-9" || n match "^wxwidgets-3\.2"))
       old.buildInputs
       ++ [ prev.fmt_12 prev.wxwidgets_3_3 ];
     nativeBuildInputs = builtins.filter
-      (d: !(baseNameOf d matches "^wxwidgets-3\.2"))
+      (d: !(baseNameOf d match "^wxwidgets-3\.2"))
       old.nativeBuildInputs
       ++ [ prev.wxwidgets_3_3 ];
     patches = [ ./../supporting_files/cemu/imgui.patch ];
