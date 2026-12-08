@@ -25,11 +25,17 @@ final: prev:
       buildInputs = builtins.filter
         (d: !isFmt9 d && !isWx32 d)
         old.buildInputs
-        ++ [ prev.fmt_12 prev.wxwidgets_3_3 ];
+        ++ [ prev.fmt_12 prev.wxwidgets_3_3 prev.zstd ];
       nativeBuildInputs = builtins.filter
         (d: !isWx32 d)
         old.nativeBuildInputs
         ++ [ prev.wxwidgets_3_3 ];
-      patches = [ ./../supporting_files/cemu/imgui.patch ];
+      # zarchive-zstd.patch: zarchive.pc hides libzstd behind
+      # Requires.private, so the static libzarchive.a links without
+      # -lzstd and ZSTD_decompress goes unresolved (see build log).
+      patches = [
+        ./../supporting_files/cemu/imgui.patch
+        ./../supporting_files/cemu/zarchive-zstd.patch
+      ];
     });
 }

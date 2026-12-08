@@ -1,0 +1,21 @@
+zarchive.pc lists libzstd under Requires.private, which pkg-config's
+IMPORTED_TARGET support does not pick up — so the static libzarchive.a
+is linked without -lzstd and ZSTD_* symbols go unresolved. Search for
+libzstd explicitly and append it to the PkgConfig::zarchive target.
+
+--- a/cmake/FindZArchive.cmake
++++ b/cmake/FindZArchive.cmake
+@@ -6,6 +6,13 @@
+ if (PKG_CONFIG_FOUND)
+ 	pkg_search_module(zarchive IMPORTED_TARGET GLOBAL zarchive)
+ 	if (zarchive_FOUND)
++		# zarchive.pc hides libzstd behind Requires.private, which
++		# pkg-config IMPORTED_TARGET does not resolve — link it explicitly.
++		pkg_search_module(zstd IMPORTED_TARGET GLOBAL libzstd)
++		if (zstd_FOUND)
++			set_property(TARGET PkgConfig::zarchive APPEND PROPERTY
++				INTERFACE_LINK_LIBRARIES PkgConfig::zstd)
++		endif()
+ 		add_library(ZArchive::zarchive ALIAS PkgConfig::zarchive)
+ 	endif()
+ endif()
