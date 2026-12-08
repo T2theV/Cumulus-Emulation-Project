@@ -9,8 +9,10 @@ final: prev:
     # before the set: sibling attrs of a non-recursive set are not visible
     # inside a lambda passed to another builtin (builtins.filter).
     let
-      isFmt9 = d: builtins.match ".*-fmt-9[.]" (baseNameOf d) != null;
-      isWx32 = d: builtins.match ".*-wxwidgets-3\.2[.]" (baseNameOf d) != null;
+      # NOTE: builtins.match is anchored at BOTH ends, so these need .* on
+      # both sides to match the full "<hash>-name-version" basename.
+      isFmt9 = d: builtins.match ".*-fmt-9[.].*" (baseNameOf d) != null;
+      isWx32 = d: builtins.match ".*-wxwidgets-3[.]2[.].*" (baseNameOf d) != null;
     in
     {
       version = "99.99";
