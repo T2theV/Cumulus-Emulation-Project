@@ -1,25 +1,33 @@
 final: prev:
 {
-  cemu = prev.cemu.overrideAttrs (old: {
-    version = "99.99";
-    src = prev.fetchFromGitHub {
-      owner = "cemu-project";
-      repo = "Cemu";
-      rev = "3b5c6f5246e1e94bda623f618f71a37de22578b3";
-      hash = "sha256-b/mqd/OwJiyoUG59gZ1+LFVXQP+hwkHNx04Spz+2jn4=";
-    };
+  cemu = prev.cemu.overrideAttrs (old:
     # cemu's master requires fmt >= 12 (precompiled.h's _tr calls text.get(),
     # added in fmt 10.x) and wxWidgets >= 3.3 (CMakeLists: find_package(wxWidgets 3.3)),
     # but nixpkgs pins fmt_9 + wxwidgets_3_2 — drop those and use fmt_12 + wxwidgets_3_3.
-    buildInputs = builtins.filter
-      (d: let n = baseNameOf d; in
-        !(n match "^fmt-9" || n match "^wxwidgets-3\.2"))
-      old.buildInputs
-      ++ [ prev.fmt_12 prev.wxwidgets_3_3 ];
-    nativeBuildInputs = builtins.filter
-      (d: !(baseNameOf d match "^wxwidgets-3\.2"))
-      old.nativeBuildInputs
-      ++ [ prev.wxwidgets_3_3 ];
-    patches = [ ./../supporting_files/cemu/imgui.patch ];
-  });
+    # Filter by store-path basename (includes the /nix/store hash prefix,
+    # hence the leading ".*-" in each regex). The predicates live in a `let`
+    # before the set: sibling attrs of a non-recursive set are not visible
+    # inside a lambda passed to another builtin (builtins.filter).
+    let
+      isFmt9 = d: builtins.match ".*-fmt-9[.]" (baseNameOf d) != null;
+      isWx32 = d: builtins.match ".*-wxwidgets-3\.2[.]" (baseNameOf d) != null;
+    in
+    {
+      version = "99.99";
+      src = prev.fetchFromGitHub {
+        owner = "cemu-project";
+        repo = "Cemu";
+        rev = "3b5c6f5246e1e94bda623f618f71a37de22578b3";
+        hash = "sha256-b/mqd/OwJiyoUG59gZ1+LFVXQP+hwkHNx04Spz+2jn4=";
+      };
+      buildInputs = builtins.filter
+        (d: !isFmt9 d && !isWx32 d)
+        old.buildInputs
+        ++ [ prev.fmt_12 prev.wxwidgets_3_3 ];
+      nativeBuildInputs = builtins.filter
+        (d: !isWx32 d)
+        old.nativeBuildInputs
+        ++ [ prev.wxwidgets_3_3 ];
+      patches = [ ./../supporting_files/cemu/imgui.patch ];
+    });
 }
