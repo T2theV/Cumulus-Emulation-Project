@@ -109,6 +109,11 @@ final: prev:
         final.zbicSrc
         prev.sdl3
         prev.curl
+        # CPMUtil downloads the openssl-ci .sha512sum via cmake's file(DOWNLOAD)
+        # even with OpenSSL_CUSTOM_DIR set; the nix sandbox has no CA bundle
+        # (SSL_CERT_FILE=/no-cert-file.crt), so the download fails (curl 77).
+        # cacert supplies the bundle cmake's libcurl needs to verify it.
+        prev.cacert
       ]);
     patches = [./eden-cmake.patch];
     postConfigure="";
