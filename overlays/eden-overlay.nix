@@ -52,11 +52,14 @@ final: prev:
       hash = "sha256-w+GrA3jnO8vdom+t2KgIQXMT/iJOZNFLYXtM3kXt7CI=";
     });
     cmakeFlags = [
-      # use the bundled (prebuilt) OpenSSL path in CPMUtil instead of
-      # find_package(OpenSSL), which would resolve to nixpkgs' OpenSSL 3.x
-      "-DYUZU_USE_BUNDLED_OPENSSL=ON"
-      # point CPMUtil's openssl-ci AddPackage at the prebuilt instead of
-      # downloading it in the builder
+      # Use Eden's plain openssl package instead of openssl-ci. The ci entry
+      # routes through CPMUtil's AddCIPackage(), which downloads a .sha512sum
+      # at configure time and breaks the hermetic build. The plain entry
+      # resolves through find_package(OpenSSL) / OpenSSL_CUSTOM_DIR with no
+      # in-build network fetch.
+      "-DYUZU_USE_BUNDLED_OPENSSL=OFF"
+      # hand CPMUtil the prebuilt 4.0.1 directly (zbic/jacinth/hydrocarbon
+      # convention) so it never downloads openssl in the builder
       "-DOpenSSL_CUSTOM_DIR=${final.opensslCi}"
       "-DZBIC_INCLUDE_DIR=${final.zbicSrc}/src"
       # sirit's system CMake config doesn't export the SPIRV-Headers it needs,
