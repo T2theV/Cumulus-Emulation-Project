@@ -1,0 +1,52 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -178,7 +178,6 @@
+ 
+ add_compile_definitions(
+   VULKAN_HPP_NO_TO_STRING
+-  IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+   IMGUI_DISABLE_DEFAULT_FONT
+   USE_CPP17  # Tabulate
+   _LIB
+--- a/src/xenia/ui/imgui_drawer.cc
++++ b/src/xenia/ui/imgui_drawer.cc
+@@ -762,7 +762,7 @@
+       draw.primitive_type = ImmediatePrimitiveType::kTriangles;
+       draw.count = cmd.ElemCount;
+       draw.index_offset = cmd.IdxOffset;
+-      draw.texture = reinterpret_cast<ImmediateTexture*>(cmd.TextureId);
++      draw.texture = reinterpret_cast<ImmediateTexture*>(cmd.GetTexID());
+       draw.scissor = true;
+       draw.scissor_left = cmd.ClipRect.x;
+       draw.scissor_top = cmd.ClipRect.y;
+--- a/src/xenia/ui/imgui_guest_notification.cc
++++ b/src/xenia/ui/imgui_guest_notification.cc
+@@ -101,7 +101,7 @@
+                  screen_size.y / default_drawing_resolution.y);
+   // Calculate effective font size accounting for global scale (resolution +
+   // font_size cvar) and notification's own text scale multiplier
+-  const float effective_font_size = io.Fonts->Fonts[0]->FontSize *
++  const float effective_font_size = io.Fonts->Fonts[0]->LegacySize *
+                                     io.FontGlobalScale *
+                                     default_notification_text_scale;
+   const ImVec2 text_size =
+@@ -182,7 +182,7 @@
+                  screen_size.y / default_drawing_resolution.y);
+   // Calculate effective font size accounting for global scale (resolution +
+   // font_size cvar) and notification's own text scale multiplier
+-  const float effective_font_size = io.Fonts->Fonts[0]->FontSize *
++  const float effective_font_size = io.Fonts->Fonts[0]->LegacySize *
+                                     io.FontGlobalScale *
+                                     default_notification_text_scale;
+   const ImVec2 text_size =
+--- a/src/xenia/ui/imgui_host_notification.cc
++++ b/src/xenia/ui/imgui_host_notification.cc
+@@ -56,7 +56,7 @@
+   const float window_scale =
+       std::fminf(screen_size.x / default_drawing_resolution.x,
+                  screen_size.y / default_drawing_resolution.y);
+-  const float font_size = io.Fonts->Fonts[0]->FontSize;
++  const float font_size = io.Fonts->Fonts[0]->LegacySize;
+   const ImVec2 text_size = io.Fonts->Fonts[0]->CalcTextSizeA(
+       font_size * window_scale, FLT_MAX, -1.0f,
+       longest_notification_text_line.data());

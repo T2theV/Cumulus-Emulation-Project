@@ -69,13 +69,28 @@ final: prev:
       "-DCPMUTIL_FORCE_SYSTEM:BOOL=OFF"
       "-Djacinth_CUSTOM_DIR=${final.jacinthSrc}"
       "-Dhydrocarbon_CUSTOM_DIR=${final.hydrocarbonSrc}"
+      # Upstream default is OFF; nixpkgs forces ON. The flag only
+      # selects the QtWebEngine web-applet UI (440 MB of Chromium),
+      # not the emulator core. Last -D on the command line wins.
+      "-DYUZU_USE_QT_WEB_ENGINE=OFF"
     ];
     # nixpkgs' OpenSSL 3.5.9 dev package injects its include dir via the stdenv
     # setup hook (NIX_CFLAGS_COMPILE), which lands *before* the bundled 4.0.1's
     # imported-target includes — so <openssl/ssl.h> resolves to 3.x, which lacks
     # SSL_set1_dnsname. Drop it from the dependency lists so only our prebuilt
     # supplies OpenSSL headers/libs (CPM already wires them via OpenSSL::SSL).
-    buildInputs = builtins.filter
+    # qt6.qtwebengine is in nixpkgs's buildInputs unconditionally; filter it out
+    # so it (and its nss/nspr/pulseaudio stack) leaves the image closure. Match
+    # by pname (store paths carry version suffixes; list elements are package
+    # sets, not plain store paths), keeping strings/paths/derivation-sets minus
+    # qtwebengine. Nested builtins.filter: openssl drop (base) + qtwebengine trim.
+    buildInputs = let
+      nameOf = p: if builtins.isString p then p else (p.pname or "");
+      notQtWebEngine = p:
+        if builtins.isString p || builtins.isPath p
+        then nameOf p != "qtwebengine"
+        else (p.type or null == "derivation") && nameOf p != "qtwebengine";
+    in builtins.filter notQtWebEngine (builtins.filter
       (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
       (old.buildInputs ++ [
         final.zbicSrc
@@ -87,13 +102,18 @@ final: prev:
         prev.spirv-headers
         prev.sdl3
         prev.cpm-cmake
-      ]);
+      ]));
     nativeBuildInputs = builtins.filter
       (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
       (old.nativeBuildInputs ++ [
         final.zbicSrc
         prev.sdl3
         prev.curl
+        # CPMUtil downloads the openssl-ci .sha512sum via cmake's file(DOWNLOAD)
+        # even with OpenSSL_CUSTOM_DIR set; the nix sandbox has no CA bundle
+        # (SSL_CERT_FILE=/no-cert-file.crt), so the download fails (curl 77).
+        # cacert supplies the bundle cmake's libcurl needs to verify it.
+        prev.cacert
       ]);
     patches = [./eden-cmake.patch];
     postConfigure="";
