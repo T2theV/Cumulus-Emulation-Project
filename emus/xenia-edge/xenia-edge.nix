@@ -117,6 +117,7 @@ stdenv.mkDerivation rec {
   patches = [
     ./patches/xenia-edge-cmake.diff
     ./patches/wx-widgets-wayland.diff
+    ./patches/xenia-edge-imgui-193.diff
   ];
 
   # Custom patchPhase: stdenv unpacks the source as a subdirectory (named
@@ -137,6 +138,7 @@ stdenv.mkDerivation rec {
     if [ -z "$SRCROOT" ]; then echo "patchPhase: source root not found in $(pwd)"; exit 1; fi
     pushd "$(cd "$SRCROOT" && pwd)"
     patch -p1 -i ${./patches/xenia-edge-cmake.diff}
+    patch -p1 -i ${./patches/xenia-edge-imgui-193.diff}
     pushd third_party/wxWidgets
     patch -p1 -i ${./patches/wx-widgets-wayland.diff}
     popd
