@@ -63,7 +63,17 @@ final: prev:
       # in OpenSSL 4.x — nixpkgs' default openssl (3.5.9) lacks them, and
       # CPMUtil's system branch runs find_package(OpenSSL 3.0.0), which would
       # otherwise resolve to 3.5.9. The ROOT_DIR hint pins it to 4.1.1.
-      "-DOPENSSL_ROOT_DIR=${final.openssl_4_1.dev}"
+      # nixpkgs splits openssl into two outputs: dev = headers + pkgconfig,
+      # out = lib/libssl.so + lib/libcrypto.so. Pointing OPENSSL_ROOT_DIR at
+      # dev alone yields 4.1.1 headers but no 4.1.1 libs, so CMake's
+      # find_library falls through to the pkg-config dirs (3.5.9, propagated
+      # by qtbase/curl) and linking fails on SSL_set1_dnsname / SSL_set1_ipaddr.
+      # Merge dev+out into one prefix so find_package resolves BOTH headers
+      # and libs to 4.1.1 (ROOT_DIR is the first find_library HINT).
+      (let openssl41Prefix = final.symlinkJoin {
+        name = "openssl-4.1.1-prefix";
+        paths = [ final.openssl_4_1.dev final.openssl_4_1.out ];
+      }; in "-DOPENSSL_ROOT_DIR=${openssl41Prefix}")
       # hand CPMUtil the prebuilt 4.0.1 directly (zbic/jacinth/hydrocarbon
       # convention) so it never downloads openssl in the builder (fallback if
       # find_package(OpenSSL) above ever fails)
@@ -83,10 +93,10 @@ final: prev:
     # nixpkgs' OpenSSL 3.5.9 dev package injects its include dir via the stdenv
     # setup hook (NIX_CFLAGS_COMPILE), which lands *before* the 4.x imported
     # target includes — so <openssl/ssl.h> would resolve to 3.x, which lacks
-    # SSL_set1_dnsname. Drop it from the dependency lists, then append
-    # openssl_4_1 AFTER the filter (the 3.x strip regex would otherwise remove
-    # it, since its store path matches .*-openssl-[0-9].* too). Only 4.1.1 then
-    # supplies OpenSSL headers/libs; its setup hook matches OPENSSL_ROOT_DIR.
+    # SSL_set1_dnsname. Drop the default openssl (3.5.9) from the dependency
+    # lists, then append openssl_4_1 AFTER the filter (the 3.x strip regex
+    # would otherwise remove it too, since its store path matches
+    # .*-openssl-[0-9].*). buildInputs thus carry openssl_4_1 instead of openssl.
     buildInputs = (builtins.filter
       (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
       (old.buildInputs ++ [
