@@ -58,8 +58,15 @@ final: prev:
       # resolves through find_package(OpenSSL) / OpenSSL_CUSTOM_DIR with no
       # in-build network fetch.
       "-DYUZU_USE_BUNDLED_OPENSSL=OFF"
+      # nixpkgs OpenSSL 4.1.1 is the system OpenSSL. Since 7a14df1abc (#4855)
+      # the source calls SSL_set1_dnsname()/SSL_set1_ipaddr(), which exist only
+      # in OpenSSL 4.x — nixpkgs' default openssl (3.5.9) lacks them, and
+      # CPMUtil's system branch runs find_package(OpenSSL 3.0.0), which would
+      # otherwise resolve to 3.5.9. The ROOT_DIR hint pins it to 4.1.1.
+      "-DOPENSSL_ROOT_DIR=${final.openssl_4_1.dev}"
       # hand CPMUtil the prebuilt 4.0.1 directly (zbic/jacinth/hydrocarbon
-      # convention) so it never downloads openssl in the builder
+      # convention) so it never downloads openssl in the builder (fallback if
+      # find_package(OpenSSL) above ever fails)
       "-DOpenSSL_CUSTOM_DIR=${final.opensslCi}"
       "-DZBIC_INCLUDE_DIR=${final.zbicSrc}/src"
       # sirit's system CMake config doesn't export the SPIRV-Headers it needs,
@@ -74,11 +81,13 @@ final: prev:
       "-Dhydrocarbon_CUSTOM_DIR=${final.hydrocarbonSrc}"
     ];
     # nixpkgs' OpenSSL 3.5.9 dev package injects its include dir via the stdenv
-    # setup hook (NIX_CFLAGS_COMPILE), which lands *before* the bundled 4.0.1's
-    # imported-target includes — so <openssl/ssl.h> resolves to 3.x, which lacks
-    # SSL_set1_dnsname. Drop it from the dependency lists so only our prebuilt
-    # supplies OpenSSL headers/libs (CPM already wires them via OpenSSL::SSL).
-    buildInputs = builtins.filter
+    # setup hook (NIX_CFLAGS_COMPILE), which lands *before* the 4.x imported
+    # target includes — so <openssl/ssl.h> would resolve to 3.x, which lacks
+    # SSL_set1_dnsname. Drop it from the dependency lists, then append
+    # openssl_4_1 AFTER the filter (the 3.x strip regex would otherwise remove
+    # it, since its store path matches .*-openssl-[0-9].* too). Only 4.1.1 then
+    # supplies OpenSSL headers/libs; its setup hook matches OPENSSL_ROOT_DIR.
+    buildInputs = (builtins.filter
       (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
       (old.buildInputs ++ [
         final.zbicSrc
@@ -90,7 +99,8 @@ final: prev:
         prev.spirv-headers
         prev.sdl3
         prev.cpm-cmake
-      ]);
+      ]))
+    ++ [ final.openssl_4_1 ];
     nativeBuildInputs = builtins.filter
       (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
       (old.nativeBuildInputs ++ [
@@ -105,11 +115,11 @@ final: prev:
     # C++20 modules (-fmodules-ts) that imported target's INTERFACE include dir
     # never reaches the module compiles (verified: openssl-ci path appears in
     # the build log ONLY as -DOpenSSL_CUSTOM_DIR, never as an -isystem). So we
-    # force the prebuilt's include dir onto every translation unit here, ahead
-    # of anything else, guaranteeing <openssl/ssl.h> resolves to 4.0.1 (which
-    # has SSL_set1_dnsname) instead of a stale 3.x header.
+    # force the OpenSSL 4.1.1 include dir onto every translation unit here,
+    # guaranteeing <openssl/ssl.h> resolves to 4.x (SSL_set1_dnsname) instead
+    # of a stale 3.x header.
     NIX_CFLAGS_COMPILE = (old.NIX_CFLAGS_COMPILE or []) ++ [
-      "-isystem" "${final.opensslCi}/include"
+      "-isystem" "${final.openssl_4_1.dev}/include"
       # spirv-headers is single-output; headers live directly in <pkg>/include.
       "-isystem" "${prev.spirv-headers}/include"
     ];
