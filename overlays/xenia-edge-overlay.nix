@@ -26,6 +26,23 @@ let
     let c = builtins.fromJSON (builtins.readFile ./xenia-compat-data-hash.json);
     in prev.fetchurl { url = c.url; sha256 = c.hash; }
   else null;
+  # imgui: pin nixpkgs' imgui package to the same rev src.nix vendors
+  # (4806a19, "1.91.9b" docking-branch merge). Floating nixpkgs moved
+  # imgui to 1.93.0, which dropped the legacy font-atlas API
+  # (ImFontAtlas::Build/TexID, io.FontGlobalScale, ImDrawCmd::TextureId,
+  # GetTexDataAsRGBA32, SetWindowFontScale, ImFont::FontSize) that
+  # xenia's imgui_drawer.cc still calls — the build died with
+  # "no member named 'Build' in 'ImFontAtlas'". Overriding only the src
+  # keeps nixpkgs' outputs (out/lib) and the CMake wiring intact.
+  imguiPinned = (prev.imgui.overrideAttrs (old: {
+    version = "1.91.9b";
+    src = prev.fetchFromGitHub {
+      owner = "ocornut";
+      repo = "imgui";
+      rev = "4806a1924ff6181180bf5e4b8b79ab4394118875";
+      sha256 = "mQOJ6jCN+7VopgZ61yzaCnt4R1QLrW7+47xxMhFRHLQ=";
+    };
+  }));
 in {
   xenia-edge = import ../emus/xenia-edge/xenia-edge.nix {
     # clang toolchain: clangStdenv so the CC wrapper exports CC/CXX=clang
@@ -37,7 +54,8 @@ in {
     inherit (prev) vulkan-loader zlib lz4 expat fontconfig libxkbcommon libGL
       alsa-lib pulseaudio dbus gtk3 xorg wayland glib cairo;
     inherit (prev) shader-slang sdl3;
-    inherit (prev) snappy zarchive discord-rpc imgui miniaudio asio;
+    inherit (prev) snappy zarchive discord-rpc miniaudio asio;
+    imgui = imguiPinned;
     inherit (prev) patchelf;
     # Mutable compatibility_data.json, re-pinned from the live hash (or null
     # to build without it — see data-src.nix / fetch-compat-hash.sh).

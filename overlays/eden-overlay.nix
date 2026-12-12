@@ -23,35 +23,88 @@ final: prev:
       rev = "f4ec2a3754f35e61f271f869955d2cbd4b2778fe";
       sha256 = "cdac96d5691e673fa18b9dc149c7daaa9b2922bdee323e6d3e6c654a89c59362";
   };
+
   eden = prev.eden.overrideAttrs (old: {
 
     src = prev.eden.src.overrideAttrs(old: {
-	    tag = 0;
-	    rev = (builtins.fromJSON( builtins.readFile ./eden-out.json)).rev;
+		tag = 0;
+		rev = (builtins.fromJSON( builtins.readFile ./eden-out.json)).rev;
       hash = "sha256-w+GrA3jnO8vdom+t2KgIQXMT/iJOZNFLYXtM3kXt7CI=";
     });
     cmakeFlags = [
+      # Use the nixpkgs openssl package instead of Eden's ci entry. The ci
+      # entry routes through CPMUtil's AddCIPackage(), which downloads a
+      # .sha512sum at configure time and breaks the hermetic build. The plain
+      # entry resolves through find_package(OpenSSL) with no in-build network
+      # fetch.
+      "-DYUZU_USE_BUNDLED_OPENSSL=OFF"
+      # nixpkgs OpenSSL 4.1.1 is the system OpenSSL. Since 7a14df1abc (#4855)
+      # the source calls SSL_set1_dnsname()/SSL_set1_ipaddr(), which exist only
+      # in OpenSSL 4.x — nixpkgs' default openssl (3.5.9) lacks them, and
+      # CPMUtil's system branch runs find_package(OpenSSL 3.0.0), which would
+      # otherwise resolve to 3.5.9. The ROOT_DIR hint pins it to 4.1.1.
+      # nixpkgs splits openssl into two outputs: dev = headers + pkgconfig,
+      # out = lib/libssl.so + lib/libcrypto.so. Pointing OPENSSL_ROOT_DIR at
+      # dev alone yields 4.1.1 headers but no 4.1.1 libs, so CMake's
+      # find_library falls through to the pkg-config dirs (3.5.9, propagated
+      # by qtbase/curl) and linking fails on SSL_set1_dnsname / SSL_set1_ipaddr.
+      # Merge dev+out into one prefix so find_package resolves BOTH headers
+      # and libs to 4.1.1 (ROOT_DIR is the first find_library HINT).
+      (let openssl41Prefix = final.symlinkJoin {
+        name = "openssl-4.1.1-prefix";
+        paths = [ final.openssl_4_1.dev final.openssl_4_1.out ];
+      }; in "-DOPENSSL_ROOT_DIR=${openssl41Prefix}")
       "-DZBIC_INCLUDE_DIR=${final.zbicSrc}/src"
+      # sirit's system CMake config doesn't export the SPIRV-Headers it needs,
+      # and nixpkgs' vulkan-headers expects X11 headers from the environment;
+      # add all needed include dirs to every compile via CMAKE_CXX_FLAGS
+      # (module-safe). libx11 provides Xlib.h, xorgproto provides X.h & friends.
+      "-DCMAKE_CXX_FLAGS=-isystem ${prev.spirv-headers}/include -isystem ${prev.libx11.dev}/include -isystem ${prev.xorgproto}/include"
       "-DENABLE_RESHADE=OFF"
     ] ++ old.cmakeFlags ++ [
       "-DCPMUTIL_FORCE_SYSTEM:BOOL=OFF"
       "-Djacinth_CUSTOM_DIR=${final.jacinthSrc}"
       "-Dhydrocarbon_CUSTOM_DIR=${final.hydrocarbonSrc}"
     ];
-    buildInputs = old.buildInputs ++ [
-      final.zbicSrc
-      final.jacinthSrc
-      final.hydrocarbonSrc
-      prev.sdl3
-      prev.cpm-cmake
-    ];
-    nativeBuildInputs = old.nativeBuildInputs ++ [
+    # nixpkgs' OpenSSL 3.5.9 dev package injects its include dir via the stdenv
+    # setup hook (NIX_CFLAGS_COMPILE), which lands *before* the 4.x imported
+    # target includes — so <openssl/ssl.h> would resolve to 3.x, which lacks
+    # SSL_set1_dnsname. Drop the default openssl (3.5.9) from the dependency
+    # lists, then append openssl_4_1 AFTER the filter (the 3.x strip regex
+    # would otherwise remove it too, since its store path matches
+    # .*-openssl-[0-9].*). buildInputs thus carry openssl_4_1 instead of openssl.
+    buildInputs = (builtins.filter
+      (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
+      (old.buildInputs ++ [
+        final.zbicSrc
+        final.jacinthSrc
+        final.hydrocarbonSrc
+        # sirit is built with SIRIT_USE_SYSTEM_SPIRV_HEADERS ON, so it expects
+        # SPIRV-Headers to be supplied by the environment; nixpkgs provides it.
+        prev.spirv-headers
+        prev.sdl3
+        prev.cpm-cmake
+      ]))
+    ++ [ final.openssl_4_1 ];
+    nativeBuildInputs = builtins.filter
+      (d: let n = baseNameOf d; in !(n == "openssl" || builtins.match ".*-openssl-[0-9].*" n != null))
+      (old.nativeBuildInputs ++ [
         final.zbicSrc
         prev.sdl3
         prev.curl
-    ];
+      ]);
     patches = [./eden-cmake.patch];
     postConfigure="";
     postInstall="";
+    # CPM declares the bundled OpenSSL with FetchContent ... SYSTEM, and under
+    # C++20 modules (-fmodules-ts) that imported target's INTERFACE include dir
+    # never reaches the module compiles. So we force the OpenSSL 4.1.1 include
+    # dir onto every translation unit here, guaranteeing <openssl/ssl.h>
+    # resolves to 4.x (SSL_set1_dnsname) instead of a stale 3.x header.
+    NIX_CFLAGS_COMPILE = (old.NIX_CFLAGS_COMPILE or []) ++ [
+      "-isystem" "${final.openssl_4_1.dev}/include"
+      # spirv-headers is single-output; headers live directly in <pkg>/include.
+      "-isystem" "${prev.spirv-headers}/include"
+    ];
   });
 }
