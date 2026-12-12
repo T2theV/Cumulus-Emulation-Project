@@ -17,8 +17,8 @@ pkgs.stdenv.mkDerivation rec {
   # stable forever; this unpacked-tree hash is deterministic.
   src = (pkgs.fetchgit {
     url = "https://github.com/T2theV/cartouche";
-    rev = "8f45671b03640f6afbb93ab34abd720fdd49b073";
-    hash = "sha256-HN/WkeQUI73zmkz7b49+NnvIPzTfVUGG9aFVde4K0i0=";
+    rev = "96ebbba7a51f300bcb9df1f043d9f1c9031e60d3";
+    hash = "sha256-mNzS5NK8/Wp04IdDnjFbL1172g0KliX1UYoofh53gCc=";
   }) + "/app";
 
   nativeBuildInputs = [ pkgs.unzip pkgs.glibc ];
