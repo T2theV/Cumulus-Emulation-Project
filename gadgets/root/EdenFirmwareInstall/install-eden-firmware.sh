@@ -29,6 +29,15 @@
 #   FIRMWARE_DIR   (default /ROMs/bios/switch)
 #   KEYS_DIR       (default /ROMs/bios/switch)
 #
+# Display behavior: when a display is reachable (wayland/X socket), the script
+# re-executes itself inside a visible Foot window so the install progress can
+# be watched on the container's display; an ASCII-art title is printed first.
+# Additional environment overrides:
+#   CUMULUS_FW_NO_FOOT=1   never open the Foot window (headless mode)
+#   CUMULUS_FW_NO_PAUSE=1  close the window as soon as the install finishes
+#                          (set by 50-eden-firmware.sh for first boot)
+#   CUMULUS_FW_IN_FOOT=1   set internally by the re-exec; don't set manually
+#
 # Notes:
 #   * The image has NO `unzip` (and no `grep`). Extraction uses `7z` (p7zip, on
 #     PATH); a /nix/store python3 `zipfile` is the fallback. GNU tar is absent.
@@ -57,7 +66,75 @@ mkdir -p "$TMP_BASE" 2>/dev/null || TMP_BASE="${EDEN_DATA_DIR}"
 LOG="${TMP_BASE}/.eden-firmware-install.log"
 fail=0
 
-die() { echo "ERROR: $*" >&2; exit 1; }
+# --- run in a visible Foot window when a display is available ---------------
+# If not already inside the window, foot exists, and a display socket is
+# reachable, re-execute this script in a Foot terminal so the install progress
+# is visible on the container's display instead of scrolling past in a hidden
+# docker-exec session. Foot propagates the child's exit code; a sentinel file
+# distinguishes "foot never started" (fall back to headless) from "install ran".
+# The sentinel lives under TMP_BASE (this script never assumes /tmp exists).
+if [ -z "${CUMULUS_FW_IN_FOOT:-}" ] && [ -z "${CUMULUS_FW_NO_FOOT:-}" ] \
+    && command -v foot >/dev/null 2>&1; then
+  display_ok=0
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
+      && [ -S "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" ]; then
+    display_ok=1
+  elif [ -n "${DISPLAY:-}" ]; then
+    xn="${DISPLAY##*:}"; xn="${xn%%.*}"
+    [ -S "/tmp/.X11-unix/X${xn}" ] && display_ok=1
+  fi
+  if [ "$display_ok" = 1 ]; then
+    sentinel="$(mktemp "$TMP_BASE/.edenfw-sentinel.XXXXXX" 2>/dev/null || echo "$TMP_BASE/.edenfw-sentinel.$$")"
+    : > "$sentinel"
+    export CUMULUS_FW_IN_FOOT=1 CUMULUS_FW_SENTINEL="$sentinel"
+    foot --title="Eden Firmware Install" --app-id="eden-firmware-install" -- "$0" "$@"
+    frc=$?
+    if [ ! -s "$sentinel" ]; then
+      rm -f "$sentinel"
+      # foot failed to start: run headless (clear the window env vars too)
+      CUMULUS_FW_NO_FOOT=1 CUMULUS_FW_IN_FOOT= CUMULUS_FW_SENTINEL= "$0" "$@"
+      exit $?
+    fi
+    rm -f "$sentinel"
+    exit "$frc"
+  fi
+fi
+
+# Proof-of-life for the wrapper above: written by the re-exec'd child so the
+# wrapper can tell "foot failed" apart from "the install failed".
+if [ -n "${CUMULUS_FW_SENTINEL:-}" ]; then
+  printf 'ran\n' > "$CUMULUS_FW_SENTINEL" 2>/dev/null || true
+fi
+
+# Keep the Foot window open when done so the result can be read. Skipped for
+# automation (CUMULUS_FW_NO_PAUSE=1) or when stdin is not a terminal. Called
+# from die() and the final exit so error paths keep the window open too
+# (deliberately NOT an EXIT trap: the firmware section below installs its own
+# work-cleanup trap, which would clobber it).
+_fw_pause() {
+  if [ -n "${CUMULUS_FW_IN_FOOT:-}" ] && [ -z "${CUMULUS_FW_NO_PAUSE:-}" ] && [ -t 0 ]; then
+    printf "\nPress Enter to close this window...\n"
+    read -r _ || true
+  fi
+}
+
+die() { echo "ERROR: $*" >&2; _fw_pause; exit 1; }
+
+# --- ASCII art title ---------------------------------------------------------
+cat <<'EDENBANNER'
+_____    _              _____ _
+| ____|__| | ___ _ __   |  ___(_)_ __ _ __ _____      ____ _ _ __ ___
+|  _| / _` |/ _ \ '_ \  | |_  | | '__| '_ ` _ \ /\ /\ / _` | '__/ _ \
+| |__| (_| |  __/ | | | |  _| | | |  | | | | | \ V  V / (_| | | |  __/
+|_____\__,_|\___|_| |_| |_|   |_|_|  |_| |_| |_\_/ \_/ \__,_|_|  \___|
+
+ ___           _        _ _
+|_ _|_ __  ___| |_ __ _| | |
+ | || '_ \\/ __| __/ _` | | |
+ | || | | \__ \ || (_| | | |
+|___|_| |_|___/\__\__,_|_|_|
+EDENBANNER
+echo
 
 # --- firmware version helpers (pure bash: no grep/sort in the image) ------
 fw_version() { # $1 = a filename; print the first dotted-numeric run (23.0.1)
@@ -253,4 +330,5 @@ for k in prod.keys title.keys key_retail.bin; do
   if [ -f "$KEYS_OUT_DIR/$k" ]; then echo "  present: $k"; else echo "  MISSING: $k"; fi
 done
 
+_fw_pause
 exit "$fail"

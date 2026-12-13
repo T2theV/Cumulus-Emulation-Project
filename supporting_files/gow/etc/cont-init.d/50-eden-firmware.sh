@@ -14,6 +14,8 @@
 #   keys     : /ROMs/bios/switch/{prod.keys,title.keys,key_retail.bin}
 # Install logic: /etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
 #                (the "EdenFirmwareInstall" gadget, see gowbase.nix).
+# The gadget opens a Foot window when a display is reachable; CUMULUS_FW_NO_PAUSE
+# is passed so this automated run never blocks waiting for Enter.
 #
 HOME="${HOME:-/home/retro}"
 data_dir="${HOME}/.local/share/eden"
@@ -44,7 +46,7 @@ fi
 
 if [ -x "$gadget" ]; then
   gow_log "[50-eden-firmware] installing Eden firmware + keys (first boot)..."
-  gosu "${UNAME:-retro}" bash -c "HOME=${HOME} FIRMWARE_DIR=${firmware_dir} KEYS_DIR=${keys_dir} ${gadget}" \
+  gosu "${UNAME:-retro}" bash -c "HOME=${HOME} CUMULUS_FW_NO_PAUSE=1 FIRMWARE_DIR=${firmware_dir} KEYS_DIR=${keys_dir} ${gadget}" \
     || gow_log "[50-eden-firmware] firmware install failed (nonfatal); retry: gosu ${UNAME:-retro} ${gadget}"
 else
   gow_log "[50-eden-firmware] WARN: gadget not found at $gadget; skipping (nonfatal)"
