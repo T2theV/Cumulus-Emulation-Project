@@ -11,6 +11,8 @@
 # Firmware source: /ROMs/bios/ps3/ (the mounted ROMs volume).
 # Install logic:  /etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
 #                 (the "PS3FirmwareInstall" gadget, see gowbase.nix).
+# The gadget opens a Foot window when a display is reachable; CUMULUS_FW_NO_PAUSE
+# is passed so this automated run never blocks waiting for Enter.
 #
 # NOTE: /entrypoint.sh sources this with `set -e`, so nothing here may return
 # nonzero outside a conditional; the install is wrapped in `|| gow_log`.
@@ -26,7 +28,7 @@ if [ -d "${dev_flash}/vsh" ] && [ -d "${dev_flash}/sys" ]; then
 else
     if [ -x "$gadget" ]; then
         gow_log "[45-ps3-firmware] installing PS3 firmware (first boot)..."
-        gosu "${UNAME:-retro}" bash -c "HOME=${HOME} ${gadget}" \
+        gosu "${UNAME:-retro}" bash -c "HOME=${HOME} CUMULUS_FW_NO_PAUSE=1 ${gadget}" \
             || gow_log "[45-ps3-firmware] firmware install failed (nonfatal); retry: gosu ${UNAME:-retro} ${gadget}"
     else
         gow_log "[45-ps3-firmware] WARN: gadget not found at ${gadget}; skipping (nonfatal)"
