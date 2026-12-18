@@ -30,7 +30,11 @@ if [ -n "${@:-}" ]; then
     exit $?
 fi
 source /opt/gow/fix-gpu-renderer.sh
-# Launch startup script as 'UNAME' user (some services will run as root)
-gow_log "Launching the container's startup script as user '${UNAME}'"
-chmod +x /opt/gow/startup.sh
-exec gosu "${UNAME}" /opt/gow/startup.sh
+# Launch startup script as 'UNAME' user (some services will run as root).
+# LAUNCH selects the startup script: default startup.sh (GOW desktop path);
+# moonshine-target images set LAUNCH=startup-moonshine.sh (headless
+# streaming host via the moonshine daemon).
+LAUNCH_SCRIPT="${LAUNCH:-startup.sh}"
+gow_log "Launching the container's startup script '${LAUNCH_SCRIPT}' as user '${UNAME}'"
+chmod +x "/opt/gow/${LAUNCH_SCRIPT}"
+exec gosu "${UNAME}" "/opt/gow/${LAUNCH_SCRIPT}"
