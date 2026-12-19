@@ -1,18 +1,26 @@
-# Moonshine target: a headless game-streaming host for Moonlight clients.
+# Moonshine target: a slim, self-contained headless game-streaming host.
 #
-# Same emulators and runtime as the GOW image (gowbase.nix), but the container
-# launches the moonshine daemon instead of the GOW desktop path. The moonshine
-# config is generated at evaluation time and makes Pegasus the streamable
-# application; Pegasus in turn launches the emulators from /ROMs.
+# No GOW base reuse: standalone dockerTools image running the moonshine
+# GameStream daemon headless. Moonlight clients stream it; the streamable
+# app is Pegasus Frontend, which launches the emulators from /ROMs.
 #
-# The entrypoint selects the startup script via the LAUNCH env var
-# (LAUNCH=startup-moonshine.sh set in the image config below); entrypoint.sh
-# defaults to startup.sh, so gowbase.nix is unaffected.
+# Design (user-approved; see plans/cumulus-moonshine-target-plan.md Revision 2):
+# - Unpinned bubblewrap from floating nixpkgs (the 0.8.0 pin was investigated
+#   and refuted as a fix; not used here).
+# - Busybox replaces coreutils/bash/gnused/findutils/getent/shadow/gosu;
+#   the startup script is busybox ash and gadget scripts run via `sh <script>`.
+# - Fixed uid baked via image config User (1000:1000): no gosu/PUID/PGID,
+#   no cont-init chain, no user creation.
+# - First-boot seeding (canned configs, XEMU files, firmware gadgets) runs
+#   best-effort from the startup script; CUMULUS_FW_NO_FOOT=1 skips Foot.
 #
 # Runtime requirements (docker run):
-#   --device /dev/dri/renderD128 --device /dev/dri/card0   (GPU encode + input)
+#   --device /dev/dri/renderD128 --device /dev/dri/card1   (GPU encode + input)
+#   --group-add 992 (render) --group-add 44 (video) --group-add 996 (input)
 #   unprivileged user namespaces for the bubblewrap app sandbox
-#   (add --security-opt seccomp=unconfined if the host profile blocks clone)
+#   (add --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+#    if the host profile blocks clone)
+#   macvlan network for Moonlight discovery (e.g. --ip 192.168.1.11)
 #   GameStream ports: TCP 47984/47989/47990, UDP 47998-48010
 #   Host GPU must support Vulkan video encoding (e.g. AMD RDNA2+).
 let
@@ -32,188 +40,109 @@ let
 	(import ./overlays/rpcs3-overlay.nix)
 	(import ./overlays/rpcs3-overlay-hash.nix)
  ];};
-  # Mesa's Vulkan ICD manifests live in $mesa/share/vulkan/icd.d, which
-  # the Vulkan loader never searches: this loader generation searches XDG
-  # locations ($HOME/.config/vulkan/icd.d first, then the XDG_CONFIG_DIRS
-  # entries, /run/opengl-driver/share, and /usr/share); older loaders
-  # search /etc/vulkan/icd.d. dockerTools merges this derivation's etc/
-  # into the image's /etc, and cont-init script 20-vulkan-icd.sh
-  # symlinks it into $HOME/.config/vulkan/.
-  vulkan-icd-etc = pkgs.runCommand "vulkan-icd-etc" {} ''
-    mkdir -p $out/etc/vulkan/icd.d
-    cp ${pkgs.mesa}/share/vulkan/icd.d/*.json $out/etc/vulkan/icd.d/
-  '';
 
-  # fix-gpu-renderer.sh, generated at evaluation time (same rationale and
-  # pattern as gowbase.nix: floating nixpkgs => store paths must be
-  # interpolated, never baked into a static file).
-  fix-gpu-renderer = pkgs.writeScript "fix-gpu-renderer.sh" ''
-    #!/bin/bash
-    MESA=${pkgs.mesa}
-    GLIBC_LOCALES=${pkgs.glibcLocales}
-    mkdir -p /home/retro/.config/vulkan/icd.d /etc/glvnd/egl_vendor.d
-    ln -sf "$MESA/share/vulkan/icd.d/radeon_icd.x86_64.json" \
-          /home/retro/.config/vulkan/icd.d/radeon_icd.x86_64.json
-    ln -sf "$MESA/share/glvnd/egl_vendor.d/50_mesa.json" \
-          /etc/glvnd/egl_vendor.d/50_mesa.json
-    mkdir -p /run
-    ln -sfnf "$MESA" /run/opengl-driver
-    mkdir -p /tmp
-    chmod 1777 /tmp
-    mkdir -p /dev/input
-    ln -s "$GLIBC_LOCALES/lib" /usr
-    export LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
+  # Startup script (busybox ash). Store paths are interpolated at evaluation
+  # time (floating nixpkgs => never bake static paths into scripts). Shell
+  # variables use bare $VAR / $@ forms only (no ${...}) so there is no
+  # ambiguity with nix interpolation.
+  startup-script = pkgs.writeScript "start-moonshine.sh" ''
+    #!/bin/sh
+    # Cumulus Moonshine -- slim headless startup. Runs as the baked uid 1000.
+    if [ -z "$HOME" ]; then HOME=/home/moonshine; fi
+    export HOME
+    if [ -z "$XDG_RUNTIME_DIR" ]; then XDG_RUNTIME_DIR=/run/user/1000; fi
+    export XDG_RUNTIME_DIR
+    mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.config" 2>/dev/null || true
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+    # Vulkan ICD discovery: this loader generation searches XDG locations
+    # first ($HOME/.config/vulkan/icd.d), then /run/opengl-driver/share
+    # (symlinked to mesa by the baked fs-layout layer).
+    if [ ! -e "$HOME/.config/vulkan/icd.d" ]; then
+      mkdir -p "$HOME/.config/vulkan"
+      ln -s /run/opengl-driver/share/vulkan/icd.d "$HOME/.config/vulkan/icd.d"
+    fi
+
+    # Session D-Bus (best effort; launched applications may expect it).
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+      eval `${pkgs.dbus}/bin/dbus-launch --sh-syntax` 2>/dev/null || true
+    fi
+
+    # Seed the moonshine config (cp -n preserves user edits across restarts).
+    mkdir -p "$HOME/.config/moonshine"
+    cp -n /opt/moonshine/config.toml "$HOME/.config/moonshine/config.toml" 2>/dev/null || true
+
+    # First-boot seeding, mirroring the GOW cont-init chain (40/42/45/50/90).
+    # All best-effort: a failure must never block moonshine. CUMULUS_FW_NO_FOOT
+    # is set in the image Env so gadget installers skip the Foot window.
+    if [ -f /etc/cumulus-emu/overall.sh ]; then
+      sh /etc/cumulus-emu/overall.sh || true
+    fi
+    if [ -f /etc/cumulus-emu/xemu-files.sh ]; then
+      sh /etc/cumulus-emu/xemu-files.sh || true
+    fi
+    ps3_flash="$HOME/.config/rpcs3/dev_flash"
+    if [ ! -d "$ps3_flash/vsh" ] && [ ! -d "$ps3_flash/sys" ] && [ -f /etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh ]; then
+      CUMULUS_FW_NO_PAUSE=1 sh /etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh || true
+    fi
+    eden_reg="$HOME/.local/share/eden/nand/system/Contents/registered"
+    if ! ls "$eden_reg"/*.nca "$eden_reg"/*.NCA >/dev/null 2>&1; then
+      if ls /ROMs/bios/switch/*.zip /ROMs/bios/switch/*.ZIP /ROMs/bios/switch/*.7z >/dev/null 2>&1 && [ -f /etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh ]; then
+        CUMULUS_FW_NO_PAUSE=1 FIRMWARE_DIR=/ROMs/bios/switch KEYS_DIR=/ROMs/bios/switch sh /etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh || true
+      fi
+    fi
+    if [ ! -f "$HOME/xbox_hdd.qcow2" ] && [ -f /etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh ]; then
+      sh /etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh || true
+    fi
+
+    exec ${pkgs.moonshine}/bin/moonshine "$@"
   '';
 
   # Moonshine config, generated at evaluation time. The application list
-  # points Pegasus at its absolute store-path binary (present in the image
-  # via contents), so Moonlight clients see Pegasus as the streamable app.
-  # startup-moonshine.sh seeds this into $HOME/.config/moonshine/config.toml
-  # at boot (cp -n preserves user edits across restarts).
+  # points Pegasus at its absolute store-path binary, launched under Xwayland
+  # (xcb), mirroring the GOW desktop path (startup-app.sh). The startup
+  # script seeds this into $HOME/.config/moonshine/config.toml at boot.
   moonshine-config = pkgs.writeText "moonshine-config.toml" ''
     name = "Cumulus Moonshine"
 
     [[application]]
     title = "Pegasus"
-    command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe" ]
+    command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe", "-platform", "xcb" ]
   '';
-in pkgs.dockerTools.buildLayeredImage {
+in
+pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
   tag = "moonshine";
-  contents = [ 
-  (pkgs.runCommand "entrypoint" {} ''
-    mkdir -p $out
-    cp ${./supporting_files/gow/entrypoint.sh} $out/entrypoint.sh
-  '')
-  (pkgs.runCommand "etc" {} ''
-    mkdir -p $out
-    cp -r ${./supporting_files/gow/etc} $out/etc
-  '')
-  # Canned emulator defaults ("canned init"). The trees land in /etc/cumulus-emu
-  # and are seeded into $HOME on first boot by /etc/cont-init.d/40-cumulus-canned.sh
-  # (installed via the "etc" layer above) calling /etc/cumulus-emu/overall.sh.
-  (pkgs.runCommand "cumulus-emu-canned" {} ''
-    mkdir -p $out
-    mkdir -p $out/etc/cumulus-emu
-    cp -r ${./gadgets/root/config} $out/etc/cumulus-emu/config
-    cp -r ${./gadgets/root/local} $out/etc/cumulus-emu/local
-    cp ${./gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
-    chmod +x $out/etc/cumulus-emu/overall.sh
-    # PS3FirmwareInstall gadget -> /etc/cumulus-emu/PS3FirmwareInstall/
-    # (auto-run on first boot by /etc/cont-init.d/45-ps3-firmware.sh)
-    cp -r ${./gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
-    chmod +x $out/etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
-    # EdenFirmwareInstall gadget -> /etc/cumulus-emu/EdenFirmwareInstall/
-    # (auto-run on first boot by /etc/cont-init.d/50-eden-firmware.sh when a
-    #  Switch firmware zip is dropped in /ROMs/bios/switch)
-    cp -r ${./gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
-    chmod +x $out/etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
-    # XboxHddRestore gadget -> /etc/cumulus-emu/XboxHddRestore/
-    # (auto-run at boot by /etc/cont-init.d/90-xbox-hdd.sh; restores XEMU's
-    #  hdd image into $HOME from the ROMs volume if it is missing)
-    cp -r ${./gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
-    chmod +x $out/etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh
-  '')
-  (pkgs.runCommand "opt" {} ''
-    mkdir -p $out
-    cp -r ${./supporting_files/gow/opt} $out/opt
-    # cp -r preserves the store path's read-only perms (555 dirs / 444 files),
-    # so make the copied tree writable before adding the generated files below.
-    chmod -R u+w $out
-    # fix-gpu-renderer.sh is generated at evaluation time (see above) so
-    # its MESA/glibc-locales store paths always match this build's
-    # nixpkgs revision — it cannot be a static file here.
-    cp ${fix-gpu-renderer} $out/opt/gow/fix-gpu-renderer.sh
-    # moonshine-config.toml likewise interpolates the pegasus-frontend
-    # store path at evaluation time (see above).
-    cp ${moonshine-config} $out/opt/gow/moonshine-config.toml
-  '')
-  (pkgs.runCommand "share" {} '' 
-    mkdir -p $out
-    cp -r ${./supporting_files/gow/share} $out/share
-  '')
-  (pkgs.runCommand "cfg" {} ''
-    mkdir -p $out
-    cp -r ${./supporting_files/gow/cfg} $out/cfg
-  '')
-  # /tmp must exist from container start: the entrypoint sources every
-  # /etc/cont-init.d/*.sh before fix-gpu-renderer.sh (which does
-  # mkdir -p /tmp), and init gadgets such as PS3FirmwareInstall write
-  # /tmp during init. Baked into the image; fix-gpu-renderer.sh's
-  # mkdir -p remains as a harmless no-op.
-  (pkgs.runCommand "tmp" {} ''
-    mkdir -p $out/tmp
-    chmod 1777 $out/tmp
-  '')
-
-
-    pkgs.mesa
-    pkgs.mesa.opencl
-    pkgs.mesa.cross_tools
-    pkgs.mesa.spirv2dxil
-    pkgs.egl-gbm
-    pkgs.vulkan-headers
-    pkgs.vulkan-loader
-    pkgs.coreutils
-    pkgs.curl
-    pkgs.ffmpeg
-    pkgs.jq
-    pkgs.dbus
-    pkgs.libGLU
-    pkgs.gtk3
-    pkgs.sdl2-compat
-    pkgs.libdrm
-    pkgs.p7zip
-    pkgs.qt5.qtbase
-    pkgs.qt6.qtbase
-    pkgs.wget
-    pkgs.x11docker
-    pkgs.clinfo
-    pkgs.vulkan-tools
-    pkgs.libusb1
-    pkgs.xz
-    pkgs.gosu
-    pkgs.gnused
-    pkgs.getent
-    pkgs.coreutils
-    pkgs.shadow
-    pkgs.glibc
-    pkgs.xwayland
-    pkgs.foot
-    pkgs.libxcb-cursor
-    pkgs.qt6.qtwayland    
-    pkgs.findutils
-    pkgs.strace
-    pkgs.xcb-util-cursor
-    pkgs.gamescope
-    pkgs.waybar
-    pkgs.sway
-    pkgs.mangohud
-    pkgs.xdpyinfo
-    pkgs.xkbcomp
-    pkgs.xdg-desktop-portal
-    pkgs.xdg-desktop-portal-gtk
-    pkgs.mako
-    pkgs.systemd
-    pkgs.fontconfig
-    pkgs.glibcLocales
-
-    # Internet access: ping, DNS lookup, and CA certificates for TLS
-    pkgs.iputils        # ping (iputils)
-    pkgs.dnsutils       # dig / nslookup (bind dnsutils)
-    pkgs.cacert         # CA certificates (nss-cacert) for TLS verification
-
-    # Moonshine target additions: the streaming server itself and bubblewrap
-    # (its per-application sandbox needs unprivileged user namespaces).
+  contents = [
+    # Streaming server + its sandbox (unpinned bubblewrap per user directive)
+    # + Xwayland. moonshine's nixpkgs wrapper also puts bwrap/xwayland on PATH.
     pkgs.moonshine
     pkgs.bubblewrap
+    pkgs.xwayland
 
-    vulkan-icd-etc
+    # The streamable frontend.
+    pkgs.pegasus-frontend
+
+    # GPU stack: mesa provides the radeon Vulkan ICD (discovered via the baked
+    # /run/opengl-driver symlink); vulkan-loader resolves it.
+    pkgs.mesa
+    pkgs.vulkan-loader
+
+    # Session bus for launched applications.
+    pkgs.dbus
+
+    # Firmware gadgets need 7z; locales/fonts for Qt applications.
+    pkgs.p7zip
+    pkgs.glibcLocales
+    pkgs.fontconfig
+
+    # Busybox: sh + core utilities (replaces coreutils/bash/gnused/etc.).
+    pkgs.busybox
+    pkgs.dockerTools.usrBinEnv
 
     # The emulators for this image (same set as gowbase.nix).
     # Package: ./emus/xenia-edge/xenia-edge.nix (overlay: ./overlays/xenia-edge-overlay.nix).
     pkgs.xenia-edge
-
     pkgs.eden
     pkgs.dolphin-emu
     pkgs.flycast
@@ -222,28 +151,61 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.rmg
     pkgs.pcsx2
 
-    pkgs.pegasus-frontend
+    # Baked filesystem layout: runtime dirs, user/group entries, GPU symlinks,
+    # busybox applet symlinks, and the startup script + config.
+    (pkgs.runCommand "fs-layout" {} ''
+      mkdir -p $out/run/user/1000 $out/home/moonshine $out/tmp $out/bin $out/etc/glvnd/egl_vendor.d $out/opt/moonshine
+      # The nix build sandbox cannot chown to uid 1000 (EPERM), so the runtime
+      # dirs are world-writable instead of uid-owned; the baked User=1000:1000
+      # then writes inside them freely.
+      chmod 0777 $out/run $out/run/user $out/run/user/1000 $out/home $out/home/moonshine
+      chmod 1777 $out/tmp
+      # This Vulkan loader generation searches /run/opengl-driver/share.
+      ln -sfn ${pkgs.mesa} $out/run/opengl-driver
+      ln -s ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json $out/etc/glvnd/egl_vendor.d/50_mesa.json
+      printf 'moonshine:x:1000:1000:Cumulus Moonshine:/home/moonshine:/bin/sh\n' > $out/etc/passwd
+      printf 'moonshine:x:1000:\n' > $out/etc/group
+      ln -s ${pkgs.busybox}/bin/busybox $out/bin/busybox
+      for a in sh ln cp mv rm mkdir rmdir chmod chown cat echo id ls sleep ps; do
+        ln -s busybox $out/bin/$a
+      done
+      cp ${startup-script} $out/opt/moonshine/start.sh
+      cp ${moonshine-config} $out/opt/moonshine/config.toml
+      chmod 755 $out/opt/moonshine/start.sh
+    '')
 
-    pkgs.bash
-    pkgs.dockerTools.binSh
-    pkgs.dockerTools.usrBinEnv
-   ];
+    # Canned emulator defaults + firmware/XEMU gadgets, seeded best-effort by
+    # the startup script (mirrors GOW cont-init 40/42/45/50/90).
+    (pkgs.runCommand "cumulus-emu-canned" {} ''
+      mkdir -p $out/etc/cumulus-emu
+      cp -r ${./gadgets/root/config} $out/etc/cumulus-emu/config
+      cp -r ${./gadgets/root/local} $out/etc/cumulus-emu/local
+      cp ${./gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
+      chmod +x $out/etc/cumulus-emu/overall.sh
+      cp ${./supporting_files/gow/etc/cont-init.d/42-xemu-files.sh} $out/etc/cumulus-emu/xemu-files.sh
+      chmod +x $out/etc/cumulus-emu/xemu-files.sh
+      cp -r ${./gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
+      chmod +x $out/etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
+      cp -r ${./gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
+      chmod +x $out/etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
+      cp -r ${./gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
+      chmod +x $out/etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh
+    '')
+  ];
   config = {
-    Cmd = [ "/bin/sh" "/entrypoint.sh" ];
+    Cmd = [ "/opt/moonshine/start.sh" ];
+    User = "1000:1000";
+    WorkingDir = "/home/moonshine";
     Env = [
-      "PUID=1000"
-      "PGID=1000"
-      "UMASK=000"
-      "UNAME=retro"
-      "HOME=/home/retro"
-      "TZ=America/Chicago" 
-      "NEEDRESTART_SUSPEND=1"
+      "HOME=/home/moonshine"
+      "XDG_RUNTIME_DIR=/run/user/1000"
+      "TZ=America/Chicago"
       "LANG=en_US.UTF-8"
-      "QT_QPA_PLATFORM=wayland-egl"
-      # Select the headless moonshine startup script instead of the GOW
-      # desktop path (entrypoint.sh defaults to startup.sh).
-      "LAUNCH=startup-moonshine.sh"
+      "LOCALE_ARCHIVE=${pkgs.glibcLocales}/lib/locale/locale-archive"
+      # Gadget firmware installers skip the Foot window (no foot in image).
+      "CUMULUS_FW_NO_FOOT=1"
+      # Make emulator/pegasus/moonshine binaries resolvable by bare name.
+      "PATH=${pkgs.busybox}/bin:${pkgs.moonshine}/bin:${pkgs.pegasus-frontend}/bin:${pkgs.p7zip}/bin:${pkgs.xenia-edge}/bin:${pkgs.eden}/bin:${pkgs.dolphin-emu}/bin:${pkgs.flycast}/bin:${pkgs.rpcs3}/bin:${pkgs.xemu}/bin:${pkgs.rmg}/bin:${pkgs.pcsx2}/bin:/bin:/usr/bin:/usr/local/bin"
     ];
   };
-  
 }
