@@ -5,8 +5,8 @@
 # app is Pegasus Frontend, which launches the emulators from /ROMs.
 #
 # Design (user-approved; see plans/cumulus-moonshine-target-plan.md Revision 2):
-# - Unpinned bubblewrap from floating nixpkgs (the 0.8.0 pin was investigated
-#   and refuted as a fix; not used here).
+# - Bubblewrap pinned to 0.12.0, the version upstream moonshine's flake.lock
+#   builds against (nixpkgs rev 31ecbaca1bdefa45dffc409f0250bd8039ea0010).
 # - Busybox replaces coreutils/bash/gnused/findutils/getent/shadow/gosu;
 #   the startup script is busybox ash and gadget scripts run via `sh <script>`.
 # - Fixed uid baked via image config User (1000:1000): no gosu/PUID/PGID,
@@ -26,6 +26,20 @@
 let
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
   pkgs = import nixpkgs { overlays = [
+	# Pin bubblewrap to 0.12.0: the version used by the upstream moonshine repo
+	# (hgaiser/moonshine flake.lock pins nixpkgs rev 31ecbaca1bdefa45dffc409f0250bd8039ea0010,
+	# whose bubblewrap is 0.12.0). Overridden globally so moonshine's wrapper too.
+	(final: prev: {
+	  bubblewrap = prev.bubblewrap.overrideAttrs (old: {
+	    version = "0.12.0";
+	    src = prev.fetchFromGitHub {
+	      owner = "containers";
+	      repo = "bubblewrap";
+	      rev = "v0.12.0";
+	      hash = "sha256-VnhJ5bej3/GTHcU8+AkyR7f3J0KKDuoc94SFxo4grhk=";
+	    };
+	  });
+	})
 	(import ./overlays/xenia-edge-overlay.nix)
 	(import ./overlays/eden-overlay.nix)
 	(import ./overlays/eden-overlay-hash.nix)
@@ -114,8 +128,9 @@ pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
   tag = "moonshine";
   contents = [
-    # Streaming server + its sandbox (unpinned bubblewrap per user directive)
-    # + Xwayland. moonshine's nixpkgs wrapper also puts bwrap/xwayland on PATH.
+    # Streaming server + its sandbox (bubblewrap pinned to 0.12.0, matching the
+    # upstream moonshine flake) + Xwayland. moonshine's nixpkgs wrapper also
+    # puts bwrap/xwayland on PATH.
     pkgs.moonshine
     pkgs.bubblewrap
     pkgs.xwayland
