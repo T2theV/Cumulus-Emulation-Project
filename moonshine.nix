@@ -65,9 +65,24 @@ let
     if [ -z "$HOME" ]; then HOME=/home/moonshine; fi
     export HOME
     if [ -z "$XDG_RUNTIME_DIR" ]; then XDG_RUNTIME_DIR=/run/user/1000; fi
-    export XDG_RUNTIME_DIR
     mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.config" 2>/dev/null || true
+    # The baked /run/user/1000 is root-owned 0755: the nix build sandbox cannot
+    # chown to uid 1000 and store permissions normalise away the write bits, so
+    # uid 1000 cannot write it. Fall back to a writable runtime dir under $HOME
+    # (a mounted volume), then /dev/shm.
+    if [ ! -w "$XDG_RUNTIME_DIR" ]; then
+      for cand in "$HOME/.xdg-runtime" /dev/shm; do
+        mkdir -p "$cand" 2>/dev/null || continue
+        if [ -w "$cand" ]; then XDG_RUNTIME_DIR="$cand"; break; fi
+      done
+    fi
+    export XDG_RUNTIME_DIR
     chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+    # Smithay binds its X11 sockets under /tmp/.X11-unix but never creates the
+    # directory itself; without it the Xwayland spawn fails with AddrInUse.
+    mkdir -p /tmp/.X11-unix
+    chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 
     # Vulkan ICD discovery: this loader generation searches XDG locations
     # first ($HOME/.config/vulkan/icd.d), then /run/opengl-driver/share
@@ -113,15 +128,20 @@ let
   '';
 
   # Moonshine config, generated at evaluation time. The application list
-  # points Pegasus at its absolute store-path binary, launched under Xwayland
-  # (xcb), mirroring the GOW desktop path (startup-app.sh). The startup
-  # script seeds this into $HOME/.config/moonshine/config.toml at boot.
+  # points Pegasus at its absolute store-path binary. Pegasus runs on the
+  # compositor's Wayland socket: Xwayland's auth path needs a cookie that
+  # moonshine does not hand out, so the Qt xcb plugin cannot authenticate;
+  # QT_QPA_PLATFORM=wayland sidesteps that entirely. The startup script
+  # seeds this into $HOME/.config/moonshine/config.toml at boot.
   moonshine-config = pkgs.writeText "moonshine-config.toml" ''
     name = "Cumulus Moonshine"
 
     [[application]]
     title = "Pegasus"
-    command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe", "-platform", "xcb" ]
+    command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe" ]
+
+    [application.env]
+    QT_QPA_PLATFORM = "wayland"
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
