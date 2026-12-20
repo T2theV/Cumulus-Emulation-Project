@@ -1,6 +1,6 @@
 Player 1 Input:
   Handler: SDL
-  Device: Xbox One S Controller 1
+  Device: "Moonshine XOne controller (sandbox) 1"
   Config:
     Left Stick Left: LS X-
     Left Stick Down: LS Y-
