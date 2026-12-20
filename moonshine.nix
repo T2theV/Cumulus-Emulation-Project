@@ -124,6 +124,38 @@ let
       sh /etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh || true
     fi
 
+    # ---- Controller/gamepad device plumbing (devtmpfs + udevd) -----------
+    # Docker bakes a static tmpfs at /dev with no hotplug and runs no udevd, so
+    # the virtual gamepad node the streamed controller maps to never appears and
+    # the CUSE uinput-proxy node is never created: the gamepad reaches moonshine
+    # fine, but the sandbox never gets an input node. Best effort (needs
+    # root/CAP_SYS_ADMIN, which the privileged runtime provides):
+    #   1. Mount devtmpfs over /dev so the kernel creates hotplug nodes, then
+    #      re-establish the /dev/pts and /dev/shm mounts it shadows.
+    #   2. Expose the /lib udev rules under /etc (udevd reads /etc, not /lib).
+    #   3. Start systemd-udevd so uevents are processed and rules applied.
+    if ! grep -q '^devtmpfs /dev ' /proc/mounts 2>/dev/null; then
+      if mount -t devtmpfs -o mode=0755 devtmpfs /dev 2>/dev/null; then
+        mkdir -p /dev/pts /dev/shm 2>/dev/null || true
+        mount -t devpts -o gid=5,mode=620 devpts /dev/pts 2>/dev/null || true
+        mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm 2>/dev/null || true
+      fi
+    fi
+    if [ -d /lib/udev/rules.d ]; then
+      mkdir -p /etc/udev/rules.d /run/udev 2>/dev/null || true
+      for r in /lib/udev/rules.d/*.rules; do
+        [ -e "$r" ] || continue
+        b=$(basename "$r")
+        [ -e "/etc/udev/rules.d/$b" ] || ln -s "$r" "/etc/udev/rules.d/$b" 2>/dev/null || true
+      done
+    fi
+    if [ -x ${pkgs.systemdMinimal}/lib/systemd/systemd-udevd ]; then
+      ${pkgs.systemdMinimal}/lib/systemd/systemd-udevd 2>/dev/null &
+      sleep 1
+      ${pkgs.systemdMinimal}/bin/udevadm trigger --action=add 2>/dev/null || true
+      ${pkgs.systemdMinimal}/bin/udevadm settle 2>/dev/null || true
+    fi
+
     exec ${pkgs.moonshine}/bin/moonshine "$@"
   '';
 
@@ -165,6 +197,11 @@ pkgs.dockerTools.buildLayeredImage {
 
     # Session bus for launched applications.
     pkgs.dbus
+
+    # systemd-udevd + udevadm: the startup script runs systemd-udevd so kernel
+    # hotplug uevents are processed and moonshine's input udev rules apply
+    # (virtual gamepad + CUSE uinput-proxy device nodes reach the sandbox).
+    pkgs.systemdMinimal
 
     # Firmware gadgets need 7z; locales/fonts for Qt applications.
     pkgs.p7zip
