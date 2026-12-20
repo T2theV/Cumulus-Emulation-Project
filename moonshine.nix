@@ -106,6 +106,38 @@ let
     mkdir -p "$HOME/.config/moonshine"
     cp -n /opt/moonshine/config.toml "$HOME/.config/moonshine/config.toml" 2>/dev/null || true
 
+    # ---- Pegasus game_dirs.txt: scan the baked Applications metadata ------
+    # The emulator-GUI launcher metadata is baked into the image at
+    # /opt/cumulus/app (store paths interpolated at build time), so a ROM
+    # re-sync cannot wipe it. Point Pegasus at it: game_dirs.txt must lead with
+    # the baked app dir; the legacy /ROMs/app entry is dropped. Seed a default
+    # list on first boot. Idempotent; custom platform entries survive.
+    pg_dir="$HOME/.config/pegasus-frontend"
+    mkdir -p "$pg_dir" 2>/dev/null || true
+    gd="$pg_dir/game_dirs.txt"
+    baked_app="/opt/cumulus/app"
+    if [ ! -f "$gd" ]; then
+      {
+        printf '%s\n' "$baked_app"
+        if [ -d /ROMs ]; then
+          for d in /ROMs/*/; do
+            [ -d "$d" ] || continue
+            b=$(basename "$d")
+            case "$b" in bios|launchers|roms|app|switch-updates) continue ;; esac
+            printf '/ROMs/%s\n' "$b"
+          done
+        fi
+      } > "$gd"
+    fi
+    if ! head -n1 "$gd" 2>/dev/null | grep -qx "$baked_app"; then
+      { printf '%s\n' "$baked_app"; cat "$gd"; } > "$gd.tmp"
+      cat "$gd.tmp" > "$gd"; rm -f "$gd.tmp"
+    fi
+    if grep -qx '/ROMs/app' "$gd"; then
+      grep -vx '/ROMs/app' "$gd" > "$gd.tmp"
+      cat "$gd.tmp" > "$gd"; rm -f "$gd.tmp"
+    fi
+
     # First-boot seeding, mirroring the GOW cont-init chain (40/42/45/50/90).
     # All best-effort: a failure must never block moonshine. CUMULUS_FW_NO_FOOT
     # is set in the image Env so gadget installers skip the Foot window.
@@ -270,6 +302,53 @@ let
     stdout = "inherit"
     stderr = "inherit"
   '';
+
+  # Baked Pegasus "Applications" metadata. One entry per emulator: each game's
+  # file: points at the emulator's store-path binary and the collection-level
+  # launch: runs {file.path}, so selecting an entry boots that emulator's GUI
+  # with no ROM argument and no wrapper. Store paths are interpolated at
+  # evaluation time (floating nixpkgs), so they track the pinned emulator
+  # packages across rebuilds -- unlike a hand-written copy on the ROM share.
+  # A game appears in Pegasus when it belongs to a collection and its file:
+  # exists, so no collection-level files: block is needed (matches the
+  # per-platform metadata convention).
+  pegasus-apps-metadata = pkgs.writeText "metadata.pegasus.txt" ''
+    collection: Applications
+    shortname: app
+    launch: {file.path}
+
+    game: Emulators - RPCS3
+    file: ${pkgs.rpcs3}/bin/rpcs3
+    description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger written in C++.
+
+    game: Emulators - Dolphin
+    file: ${pkgs.dolphin-emu}/bin/dolphin-emu
+    description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
+
+    game: Emulators - Eden
+    file: ${pkgs.eden}/bin/eden
+    description: Eden is a high-performance, homebrew-focused Nintendo Switch emulator.
+
+    game: Emulators - Xenia
+    file: ${pkgs.xenia-edge}/bin/xenia_edge
+    description: Xenia is an experimental Xbox 360 emulator.
+
+    game: Emulators - PCSX2
+    file: ${pkgs.pcsx2}/bin/pcsx2-qt
+    description: PCSX2 is a free and open-source PlayStation 2 emulator.
+
+    game: Emulators - Flycast
+    file: ${pkgs.flycast}/bin/flycast
+    description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
+
+    game: Emulators - RMG
+    file: ${pkgs.rmg}/bin/RMG
+    description: RMG is a Nintendo 64 emulator for Linux.
+
+    game: Emulators - XEMU
+    file: ${pkgs.xemu}/bin/xemu
+    description: xemu is an open-source Xbox emulator based on QEMU.
+  '';
 in
 pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
@@ -341,6 +420,11 @@ pkgs.dockerTools.buildLayeredImage {
       done
       cp ${startup-script} $out/opt/moonshine/start.sh
       cp ${moonshine-config} $out/opt/moonshine/config.toml
+      # Baked Pegasus "Applications" metadata (eval-time store paths, so it
+      # tracks the pinned emulators across rebuilds). The startup script points
+      # Pegasus at this dir via game_dirs.txt.
+      mkdir -p $out/opt/cumulus/app
+      cp ${pegasus-apps-metadata} $out/opt/cumulus/app/metadata.pegasus.txt
       chmod 755 $out/opt/moonshine/start.sh
     '')
 
