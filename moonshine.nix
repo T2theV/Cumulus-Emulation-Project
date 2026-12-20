@@ -217,6 +217,16 @@ let
 
     [application.env]
     QT_QPA_PLATFORM = "xcb"
+
+    # Audio-test app: boots xemu so SDL/PulseAudio audio can be verified in
+    # a real streaming session. The audio path only activates once a client
+    # sends RTSP ANNOUNCE, so the test must be run from a Moonlight client,
+    # not the HTTP /launch API.
+    [[application]]
+    title = "xemu-audio-test"
+    command = [ "${pkgs.xemu}/bin/xemu", "-dvd_path", "/ROMs/xbox/GoldenEye - Rogue Agent (USA).iso" ]
+    stdout = "inherit"
+    stderr = "inherit"
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
