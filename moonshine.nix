@@ -25,7 +25,12 @@
 #   Host GPU must support Vulkan video encoding (e.g. AMD RDNA2+).
 let
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
-  pkgs = import nixpkgs { overlays = [
+  # RPCS3 trips nixpkgs' unfree-license check (license resolves to
+  # 'gpl2Only gpl3Plus unfree' on current nixos-unstable), so allow unfree
+  # to keep the emulator set (same set as gowbase.nix) evaluating.
+  pkgs = import nixpkgs {
+    config.allowUnfree = true;
+    overlays = [
 	# Pin bubblewrap to 0.12.0: the version used by the upstream moonshine repo
 	# (hgaiser/moonshine flake.lock pins nixpkgs rev 31ecbaca1bdefa45dffc409f0250bd8039ea0010,
 	# whose bubblewrap is 0.12.0). Overridden globally so moonshine's wrapper too.
