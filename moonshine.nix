@@ -279,7 +279,10 @@ pkgs.dockerTools.buildLayeredImage {
       ln -sfn ${pkgs.mesa} $out/run/opengl-driver
       ln -s ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json $out/etc/glvnd/egl_vendor.d/50_mesa.json
       printf 'moonshine:x:1000:1000:Cumulus Moonshine:/home/moonshine:/bin/sh\n' > $out/etc/passwd
-      printf 'moonshine:x:1000:\n' > $out/etc/group
+      # alsa-lib resolves the "audio" group by name (getgrnam) while opening
+      # /dev/snd; a missing entry makes SDL audio init fail (xemu: Invalid
+      # argument). gid 29 matches the host audio group owning the passed-in nodes.
+      printf 'moonshine:x:1000:\naudio:x:29:\n' > $out/etc/group
       ln -s ${pkgs.busybox}/bin/busybox $out/bin/busybox
       for a in sh ln cp mv rm mkdir rmdir chmod chown cat echo id ls sleep ps; do
         ln -s busybox $out/bin/$a
