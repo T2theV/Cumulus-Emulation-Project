@@ -195,6 +195,43 @@ let
       chmod 755 "$xw_dir/Xwayland"
     fi
 
+    # ---- Auto-maximize new windows (the session has no window manager) ---
+    # ferriscope/steamcompmgr only composite; nothing manages windows, so
+    # every top-level window opens at the size the app requests and can
+    # overflow the streamed screen (RPCS3's gamepad dialog is 1064x996 on a
+    # 1280x720 stream, hiding its Save button below the screen edge). Poll
+    # for new top-level windows and resize them to fill the screen once.
+    # Pseudo-windows (compositor, Qt selection owners) and anything under
+    # 200px are left alone. Resolution-agnostic: queries the display size.
+    (
+      XD=${pkgs.xdotool}/bin/xdotool
+      seen=""
+      while true; do
+        geo=$("$XD" getdisplaygeometry 2>/dev/null)
+        if [ -n "$geo" ]; then
+          set -- $geo
+          sw=$1; sh=$2
+          for w in $("$XD" search --name "." 2>/dev/null); do
+            case " $seen " in *" $w "*) continue ;; esac
+            seen="$seen $w"
+            g=$("$XD" getwindowgeometry --shell "$w" 2>/dev/null)
+            [ -n "$g" ] || continue
+            eval "$g"
+            [ -n "$WIDTH" ] && [ -n "$HEIGHT" ] || continue
+            [ "$WIDTH" -ge 200 ] 2>/dev/null || continue
+            [ "$HEIGHT" -ge 200 ] 2>/dev/null || continue
+            nm=$("$XD" getwindowname "$w" 2>/dev/null)
+            case "$nm" in
+              steamcompmgr*|*"Selection Owner"*) continue ;;
+            esac
+            "$XD" windowmove "$w" 0 0 2>/dev/null || true
+            "$XD" windowsize "$w" "$sw" "$sh" 2>/dev/null || true
+          done
+        fi
+        sleep 0.5
+      done
+    ) &
+
     exec ${pkgs.moonshine}/bin/moonshine "$@"
   '';
 
