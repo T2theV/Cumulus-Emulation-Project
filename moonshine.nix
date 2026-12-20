@@ -332,6 +332,22 @@ pkgs.dockerTools.buildLayeredImage {
       "LOCALE_ARCHIVE=${pkgs.glibcLocales}/lib/locale/locale-archive"
       # Gadget firmware installers skip the Foot window (no foot in image).
       "CUMULUS_FW_NO_FOOT=1"
+      # X11/audio environment for GUI processes started OUTSIDE a moonshine
+      # session (e.g. `docker exec`-ing a Dolphin GUI into the session's
+      # Xwayland). Moonshine sets DISPLAY/PULSE_SERVER for the applications it
+      # launches itself (session/application.rs make_envs), but exec'd
+      # processes only see the container env, so bake the same values here:
+      # - DISPLAY=:0         the session Xwayland display (ferriscope's X0).
+      # - XAUTHORITY         the cookie the startup script writes at
+      #   $HOME/.Xauthority; the wrapped Xwayland is launched with -auth on it.
+      # - QT_QPA_PLATFORM    forces the Qt X11 backend (matches the Pegasus
+      #   application env; Dolphin forces xcb internally regardless).
+      # - PULSE_SERVER       moonshine's default pulse socket path; the socket
+      #   only exists while a session is bound (accept loop after ANNOUNCE).
+      "DISPLAY=:0"
+      "XAUTHORITY=/home/moonshine/.Xauthority"
+      "QT_QPA_PLATFORM=xcb"
+      "PULSE_SERVER=unix:/run/user/1000/moonshine/pulse/native"
       # Make emulator/pegasus/moonshine binaries resolvable by bare name.
       "PATH=${pkgs.busybox}/bin:${pkgs.moonshine}/bin:${pkgs.pegasus-frontend}/bin:${pkgs.p7zip}/bin:${pkgs.xenia-edge}/bin:${pkgs.eden}/bin:${pkgs.dolphin-emu}/bin:${pkgs.flycast}/bin:${pkgs.rpcs3}/bin:${pkgs.xemu}/bin:${pkgs.rmg}/bin:${pkgs.pcsx2}/bin:/bin:/usr/bin:/usr/local/bin"
     ];
