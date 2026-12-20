@@ -199,13 +199,15 @@ let
   '';
 
   # Moonshine config, generated at evaluation time. The application list
-  # points Pegasus at its absolute store-path binary. Pegasus runs on the
-  # compositor's Wayland socket. The startup script additionally hands
+  # points Pegasus at its absolute store-path binary. Qt apps run on the
+  # X11/Xwayland platform (QT_QPA_PLATFORM=xcb): the startup script hands
   # every X client a cookie (XAUTHORITY) and launches Xwayland with -auth,
-  # so XCB clients can authenticate too -- Dolphin forces
-  # QT_QPA_PLATFORM=xcb internally (dolphin-emu #11807) and needs it.
-  # QT_QPA_PLATFORM=wayland remains Pegasus's own platform. The startup
-  # script seeds this into $HOME/.config/moonshine/config.toml at boot.
+  # so XCB clients authenticate -- needed for Pegasus itself and for
+  # Dolphin, which forces QT_QPA_PLATFORM=xcb internally (dolphin-emu
+  # #11807). It also matches the "-platform xcb" flag some Pegasus
+  # metadata files carry, so a ROM re-sync cannot reintroduce a platform
+  # mismatch. The startup script seeds this into
+  # $HOME/.config/moonshine/config.toml at boot.
   moonshine-config = pkgs.writeText "moonshine-config.toml" ''
     name = "Cumulus Moonshine"
 
@@ -214,7 +216,7 @@ let
     command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe" ]
 
     [application.env]
-    QT_QPA_PLATFORM = "wayland"
+    QT_QPA_PLATFORM = "xcb"
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
