@@ -156,15 +156,56 @@ let
       ${pkgs.systemdMinimal}/bin/udevadm settle 2>/dev/null || true
     fi
 
+    # ---- X11 auth cookie (fix for Qt/XCB apps like Dolphin) --------------
+    # ferriscope spawns `Xwayland` via $PATH and passes no -auth, so the X
+    # server loads zero cookies and refuses every X client with
+    # "Authorization required, but no authorization protocol specified".
+    # Dolphin forces QT_QPA_PLATFORM=xcb internally (dolphin-emu #11807)
+    # and dies with SIGABRT. Fix both ends of the auth exchange:
+    #   1. Write one MIT-MAGIC-COOKIE-1 entry (family FamilyWild with an
+    #      empty address and display number matches any client lookup; the
+    #      server compares cookie data only, and re-stats the file per
+    #      connection, so no restart is needed after edits).
+    #   2. Wrap the Xwayland binary itself with a script that execs the
+    #      real binary with `-auth <cookie>`, and export XAUTHORITY so
+    #      the emulator children Pegasus launches present the same cookie.
+    #      The sandbox binds /, so $HOME/.Xauthority is visible to them.
+    xauth_file="$HOME/.Xauthority"
+    if [ ! -s "$xauth_file" ]; then
+      {
+        printf '\377\377\000\000\000\000\000\022MIT-MAGIC-COOKIE-1\000\020'
+        ${pkgs.busybox}/bin/busybox head -c 16 /dev/urandom
+      } > "$xauth_file"
+      chmod 600 "$xauth_file" 2>/dev/null || true
+    fi
+    export XAUTHORITY="$xauth_file"
+
+    # The moonshine wrapper --prefixes the real xwayland/bin to the FRONT of
+    # PATH, so a shim directory added here always loses the race. Wrap the
+    # binary in place instead: move the real Xwayland aside and leave a
+    # script that appends `-auth <cookie>`. Every launch, whatever the PATH
+    # order, then authenticates. The store dir is writable in the container
+    # root (overlayfs copy-up); both guards make this idempotent/repairable.
+    xw_dir="${pkgs.xwayland}/bin"
+    if [ ! -e "$xw_dir/.Xwayland-real" ]; then
+      ${pkgs.busybox}/bin/busybox mv "$xw_dir/Xwayland" "$xw_dir/.Xwayland-real" 2>/dev/null || true
+    fi
+    if [ ! -e "$xw_dir/Xwayland" ] && [ -e "$xw_dir/.Xwayland-real" ]; then
+      printf '#!/bin/sh\nexec %s/.Xwayland-real "$@" -auth %s\n' "$xw_dir" "$xauth_file" > "$xw_dir/Xwayland"
+      chmod 755 "$xw_dir/Xwayland"
+    fi
+
     exec ${pkgs.moonshine}/bin/moonshine "$@"
   '';
 
   # Moonshine config, generated at evaluation time. The application list
   # points Pegasus at its absolute store-path binary. Pegasus runs on the
-  # compositor's Wayland socket: Xwayland's auth path needs a cookie that
-  # moonshine does not hand out, so the Qt xcb plugin cannot authenticate;
-  # QT_QPA_PLATFORM=wayland sidesteps that entirely. The startup script
-  # seeds this into $HOME/.config/moonshine/config.toml at boot.
+  # compositor's Wayland socket. The startup script additionally hands
+  # every X client a cookie (XAUTHORITY) and launches Xwayland with -auth,
+  # so XCB clients can authenticate too -- Dolphin forces
+  # QT_QPA_PLATFORM=xcb internally (dolphin-emu #11807) and needs it.
+  # QT_QPA_PLATFORM=wayland remains Pegasus's own platform. The startup
+  # script seeds this into $HOME/.config/moonshine/config.toml at boot.
   moonshine-config = pkgs.writeText "moonshine-config.toml" ''
     name = "Cumulus Moonshine"
 
