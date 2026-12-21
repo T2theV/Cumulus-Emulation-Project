@@ -349,6 +349,7 @@ let
     game: Emulators - Flycast
     file: ${pkgs.flycast}/bin/flycast
     description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
+    assets.box_front: /opt/cumulus/app/art/flycast.jpg
 
     game: Emulators - RMG
     file: ${pkgs.rmg}/bin/RMG
@@ -451,6 +452,7 @@ pkgs.dockerTools.buildLayeredImage {
       cp ${./supporting_files/pegasus/art/pcsx2.jpg} $out/opt/cumulus/app/art/pcsx2.jpg
       cp ${./supporting_files/pegasus/art/rmg.jpg} $out/opt/cumulus/app/art/rmg.jpg
       cp ${./supporting_files/pegasus/art/xemu.jpg} $out/opt/cumulus/app/art/xemu.jpg
+      cp ${./supporting_files/pegasus/art/flycast.jpg} $out/opt/cumulus/app/art/flycast.jpg
       chmod 755 $out/opt/moonshine/start.sh
     '')
 

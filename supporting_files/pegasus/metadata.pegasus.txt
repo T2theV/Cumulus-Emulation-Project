@@ -30,6 +30,7 @@ assets.box_front: /opt/cumulus/app/art/pcsx2.jpg
 game: Emulators - Flycast
 file: /nix/store/vgf2ai7kfrg6hq3qjs3c3fzzzfqv5i3q-flycast-2.7/bin/flycast
 description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
+assets.box_front: /opt/cumulus/app/art/flycast.jpg
 
 game: Emulators - RMG
 file: /nix/store/1076mmzwb0qypb93j5xj6zqf7vy6n3rx-rmg-0.9.1/bin/RMG
