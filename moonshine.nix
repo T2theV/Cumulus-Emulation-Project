@@ -296,6 +296,51 @@ let
     [application.env]
     QT_QPA_PLATFORM = "xcb"
 
+    # Direct-launch emulator shortcuts. Each tile boots that emulator's GUI
+    # with no ROM argument, mirroring the Pegasus Applications metadata. The
+    # X11/audio env (DISPLAY, XAUTHORITY, QT_QPA_PLATFORM, PULSE_SERVER) comes
+    # from the image Env plus moonshine's make_envs, so no per-app env is
+    # needed. Boxart reuses the baked standalone covers under /opt/cumulus/app.
+    [[application]]
+    title = "RPCS3"
+    command = [ "${pkgs.rpcs3}/bin/rpcs3" ]
+    boxart = "/opt/cumulus/app/art/rpcs3.jpg"
+
+    [[application]]
+    title = "Dolphin"
+    command = [ "${pkgs.dolphin-emu}/bin/dolphin-emu" ]
+    boxart = "/opt/cumulus/app/art/dolphin.jpg"
+
+    [[application]]
+    title = "Eden"
+    command = [ "${pkgs.eden}/bin/eden" ]
+    boxart = "/opt/cumulus/app/art/eden.jpg"
+
+    [[application]]
+    title = "Xenia"
+    command = [ "${pkgs.xenia-edge}/bin/xenia_edge" ]
+    boxart = "/opt/cumulus/app/art/xenia.jpg"
+
+    [[application]]
+    title = "PCSX2"
+    command = [ "${pkgs.pcsx2}/bin/pcsx2-qt" ]
+    boxart = "/opt/cumulus/app/art/pcsx2.jpg"
+
+    [[application]]
+    title = "Flycast"
+    command = [ "${pkgs.flycast}/bin/flycast" ]
+    boxart = "/opt/cumulus/app/art/flycast.jpg"
+
+    [[application]]
+    title = "RMG"
+    command = [ "${pkgs.rmg}/bin/RMG" ]
+    boxart = "/opt/cumulus/app/art/rmg.jpg"
+
+    [[application]]
+    title = "XEMU"
+    command = [ "${pkgs.xemu}/bin/xemu" ]
+    boxart = "/opt/cumulus/app/art/xemu.jpg"
+
     # Audio-test app: boots xemu so SDL/PulseAudio audio can be verified in
     # a real streaming session. The audio path only activates once a client
     # sends RTSP ANNOUNCE, so the test must be run from a Moonlight client,
