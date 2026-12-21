@@ -1,0 +1,43 @@
+collection: Applications
+shortname: app
+launch: {file.path}
+
+game: Emulators - RPCS3
+file: /nix/store/l7475z1jrlx5dj1sqavjg6q6fx7pq355-rpcs3-0.0.44-unstable-2026-12-07/bin/rpcs3
+description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger written in C++.
+assets.box_front: /opt/cumulus/app/art/rpcs3.jpg
+
+game: Emulators - Dolphin
+file: /nix/store/xxxaghprrh3m5x1318ibzl7nq2g8j4b1-dolphin-emu-2609b/bin/dolphin-emu
+description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
+assets.box_front: /opt/cumulus/app/art/dolphin.jpg
+
+game: Emulators - Eden
+file: /nix/store/dipmjik10knnjs6wy8svgiddibbhl131-eden-0.2.1/bin/eden
+description: Eden is a high-performance, homebrew-focused Nintendo Switch emulator.
+assets.box_front: /opt/cumulus/app/art/eden.jpg
+
+game: Emulators - Xenia
+file: /nix/store/iy7c9qvfz2y0wlldwx6kwq6faf1qpapm-xenia-edge-f466500c3/bin/xenia_edge
+description: Xenia is an experimental Xbox 360 emulator.
+assets.box_front: /opt/cumulus/app/art/xenia.jpg
+
+game: Emulators - PCSX2
+file: /nix/store/p3nakv6lcd1ryly0i5qlhhapkx0r7iaj-pcsx2-2.8.2/bin/pcsx2-qt
+description: PCSX2 is a free and open-source PlayStation 2 emulator.
+assets.box_front: /opt/cumulus/app/art/pcsx2.jpg
+
+game: Emulators - Flycast
+file: /nix/store/vgf2ai7kfrg6hq3qjs3c3fzzzfqv5i3q-flycast-2.7/bin/flycast
+description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
+assets.box_front: /opt/cumulus/app/art/flycast.jpg
+
+game: Emulators - RMG
+file: /nix/store/1076mmzwb0qypb93j5xj6zqf7vy6n3rx-rmg-0.9.1/bin/RMG
+description: RMG is a Nintendo 64 emulator for Linux.
+assets.box_front: /opt/cumulus/app/art/rmg.jpg
+
+game: Emulators - XEMU
+file: /nix/store/81v53hi3cdimhr6yqb5zw8fl2w5mhsrg-xemu-0.8.140/bin/xemu
+description: xemu is an open-source Xbox emulator based on QEMU.
+assets.box_front: /opt/cumulus/app/art/xemu.jpg
