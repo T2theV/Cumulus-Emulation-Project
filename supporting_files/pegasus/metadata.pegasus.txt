@@ -9,6 +9,7 @@ description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger wr
 game: Emulators - Dolphin
 file: /nix/store/xxxaghprrh3m5x1318ibzl7nq2g8j4b1-dolphin-emu-2609b/bin/dolphin-emu
 description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
+assets.box_front: /opt/cumulus/app/art/dolphin.jpg
 
 game: Emulators - Eden
 file: /nix/store/dipmjik10knnjs6wy8svgiddibbhl131-eden-0.2.1/bin/eden
@@ -17,6 +18,7 @@ description: Eden is a high-performance, homebrew-focused Nintendo Switch emulat
 game: Emulators - Xenia
 file: /nix/store/iy7c9qvfz2y0wlldwx6kwq6faf1qpapm-xenia-edge-f466500c3/bin/xenia_edge
 description: Xenia is an experimental Xbox 360 emulator.
+assets.box_front: /opt/cumulus/app/art/xenia.jpg
 
 game: Emulators - PCSX2
 file: /nix/store/p3nakv6lcd1ryly0i5qlhhapkx0r7iaj-pcsx2-2.8.2/bin/pcsx2-qt
