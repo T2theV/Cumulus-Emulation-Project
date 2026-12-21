@@ -55,6 +55,142 @@ let
     export LOCALE_ARCHIVE=/usr/lib/locale/locale-archive
   '';
 
+  # Baked Pegasus "Applications" metadata (same content as the moonshine
+  # target). One entry per emulator: each game's file: points at the
+  # emulator's store-path binary and the collection-level launch: runs
+  # {file.path}, so selecting an entry boots that emulator's GUI with no ROM
+  # argument and no wrapper. Store paths are interpolated at evaluation time
+  # (floating nixpkgs), so they track the pinned emulator packages across
+  # rebuilds -- unlike a hand-written copy on the ROM share. A game appears in
+  # Pegasus when it belongs to a collection and its file: exists, so no
+  # collection-level files: block is needed (matches the per-platform metadata
+  # convention). Boxart references resolve against the art baked next to it.
+  pegasus-apps-metadata = pkgs.writeText "metadata.pegasus.txt" ''
+    collection: Applications
+    shortname: app
+    launch: {file.path}
+
+    game: Emulators - RPCS3
+    file: ${pkgs.rpcs3}/bin/rpcs3
+    description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger written in C++.
+    assets.box_front: /opt/cumulus/app/art/rpcs3.jpg
+
+    game: Emulators - Dolphin
+    file: ${pkgs.dolphin-emu}/bin/dolphin-emu
+    description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
+    assets.box_front: /opt/cumulus/app/art/dolphin.jpg
+
+    game: Emulators - Eden
+    file: ${pkgs.eden}/bin/eden
+    description: Eden is a high-performance, homebrew-focused Nintendo Switch emulator.
+    assets.box_front: /opt/cumulus/app/art/eden.jpg
+
+    game: Emulators - Xenia
+    file: ${pkgs.xenia-edge}/bin/xenia_edge
+    description: Xenia is an experimental Xbox 360 emulator.
+    assets.box_front: /opt/cumulus/app/art/xenia.jpg
+
+    game: Emulators - PCSX2
+    file: ${pkgs.pcsx2}/bin/pcsx2-qt
+    description: PCSX2 is a free and open-source PlayStation 2 emulator.
+    assets.box_front: /opt/cumulus/app/art/pcsx2.jpg
+
+    game: Emulators - Flycast
+    file: ${pkgs.flycast}/bin/flycast
+    description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
+    assets.box_front: /opt/cumulus/app/art/flycast.jpg
+
+    game: Emulators - RMG
+    file: ${pkgs.rmg}/bin/RMG
+    description: RMG is a Nintendo 64 emulator for Linux.
+    assets.box_front: /opt/cumulus/app/art/rmg.jpg
+
+    game: Emulators - XEMU
+    file: ${pkgs.xemu}/bin/xemu
+    description: xemu is an open-source Xbox emulator based on QEMU.
+    assets.box_front: /opt/cumulus/app/art/xemu.jpg
+  '';
+
+  # Session setup, generated at evaluation time (like fix-gpu-renderer.sh
+  # above) so its store paths always match this build's nixpkgs revision.
+  # Two parts, both idempotent and best-effort (never block startup):
+  #
+  # 1. Point Pegasus at the baked "Applications" metadata via game_dirs.txt.
+  #    The metadata + boxart are baked into the image at /opt/cumulus/app, so
+  #    a ROM re-sync cannot wipe them; the baked app dir must lead the list
+  #    and the legacy /ROMs/app entry is dropped. (The image ships no grep,
+  #    so this uses head/sed only.)
+  #
+  # 2. Auto-maximize new X11 windows: the container session runs no window
+  #    manager, so top-level windows open at the app-requested size and can
+  #    overflow the streamed screen (RPCS3's gamepad dialog is 1064x996 on a
+  #    1280x720 stream, hiding its Save button below the screen edge). Poll
+  #    for new top-level windows and resize them to fill the screen once.
+  #    Pseudo-windows (compositor, Qt selection owners) and anything under
+  #    200px are left alone. Resolution-agnostic; no behavioral change when
+  #    no X server is up.
+  gow-session-setup = pkgs.writeScript "gow-session-setup.sh" ''
+    # ---- Pegasus game_dirs.txt: scan the baked Applications metadata ------
+    pg_dir="$HOME/.config/pegasus-frontend"
+    mkdir -p "$pg_dir" 2>/dev/null || true
+    gd="$pg_dir/game_dirs.txt"
+    baked_app="/opt/cumulus/app"
+    if [ ! -f "$gd" ]; then
+      {
+        printf '%s\n' "$baked_app"
+        if [ -d /ROMs ]; then
+          for d in /ROMs/*/; do
+            [ -d "$d" ] || continue
+            b=$(basename "$d")
+            case "$b" in bios|launchers|roms|app|switch-updates) continue ;; esac
+            printf '/ROMs/%s\n' "$b"
+          done
+        fi
+      } > "$gd" 2>/dev/null || true
+    fi
+    if [ -f "$gd" ]; then
+      # The baked app dir must lead the list (idempotent).
+      if [ "$(head -n1 "$gd" 2>/dev/null)" != "$baked_app" ]; then
+        { printf '%s\n' "$baked_app"; cat "$gd"; } > "$gd.tmp" 2>/dev/null &&
+          cat "$gd.tmp" > "$gd" && rm -f "$gd.tmp" || true
+      fi
+      # Drop the legacy /ROMs/app entry.
+      sed -i '/^\/ROMs\/app$/d' "$gd" 2>/dev/null || true
+    fi
+
+    # ---- Auto-maximize new windows (the session has no WM) ---------------
+    (
+      XD=${pkgs.xdotool}/bin/xdotool
+      seen=""
+      while true; do
+        geo=$("$XD" getdisplaygeometry 2>/dev/null)
+        if [ -n "$geo" ]; then
+          set -- $geo
+          sw=$1; sh=$2
+          for w in $("$XD" search --name "." 2>/dev/null); do
+            case " $seen " in *" $w "*) continue ;; esac
+            seen="$seen $w"
+            g=$("$XD" getwindowgeometry --shell "$w" 2>/dev/null)
+            [ -n "$g" ] || continue
+            eval "$g"
+            [ -n "$WIDTH" ] && [ -n "$HEIGHT" ] || continue
+            [ "$WIDTH" -ge 200 ] 2>/dev/null || continue
+            [ "$HEIGHT" -ge 200 ] 2>/dev/null || continue
+            nm=$("$XD" getwindowname "$w" 2>/dev/null)
+            case "$nm" in
+              steamcompmgr*|*"Selection Owner"*) continue ;;
+            esac
+            "$XD" windowmove "$w" 0 0 2>/dev/null || true
+            "$XD" windowsize "$w" "$sw" "$sh" 2>/dev/null || true
+          done
+        fi
+        sleep 0.5
+      done
+    ) &
+
+    true
+  '';
+
 #  dol_retro = import ./emus/dolphin.nix;
 in pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
@@ -103,6 +239,22 @@ in pkgs.dockerTools.buildLayeredImage {
     # its MESA/glibc-locales store paths always match this build's
     # nixpkgs revision — it cannot be a static file here.
     cp ${fix-gpu-renderer} $out/opt/gow/fix-gpu-renderer.sh
+    # Baked Pegasus "Applications" metadata + per-emulator boxart (eval-time
+    # store paths, so they track the pinned emulators across rebuilds). The
+    # session setup points Pegasus at this dir via game_dirs.txt.
+    mkdir -p $out/opt/cumulus/app/art
+    cp ${pegasus-apps-metadata} $out/opt/cumulus/app/metadata.pegasus.txt
+    cp ${./supporting_files/pegasus/art/dolphin.jpg} $out/opt/cumulus/app/art/dolphin.jpg
+    cp ${./supporting_files/pegasus/art/xenia.jpg} $out/opt/cumulus/app/art/xenia.jpg
+    cp ${./supporting_files/pegasus/art/rpcs3.jpg} $out/opt/cumulus/app/art/rpcs3.jpg
+    cp ${./supporting_files/pegasus/art/eden.jpg} $out/opt/cumulus/app/art/eden.jpg
+    cp ${./supporting_files/pegasus/art/pcsx2.jpg} $out/opt/cumulus/app/art/pcsx2.jpg
+    cp ${./supporting_files/pegasus/art/rmg.jpg} $out/opt/cumulus/app/art/rmg.jpg
+    cp ${./supporting_files/pegasus/art/xemu.jpg} $out/opt/cumulus/app/art/xemu.jpg
+    cp ${./supporting_files/pegasus/art/flycast.jpg} $out/opt/cumulus/app/art/flycast.jpg
+    # Session setup (eval-time generated): game_dirs.txt seeding + the
+    # auto-maximize poll loop. Sourced by startup.sh before the launcher.
+    cp ${gow-session-setup} $out/opt/gow/session-setup.sh
   '')
   (pkgs.runCommand "share" {} '' 
     mkdir -p $out
@@ -167,6 +319,7 @@ in pkgs.dockerTools.buildLayeredImage {
     pkgs.mangohud
     pkgs.xdpyinfo
     pkgs.xkbcomp
+    pkgs.xdotool        # auto-maximize poll loop (opt/gow/session-setup.sh)
     pkgs.xdg-desktop-portal
     pkgs.xdg-desktop-portal-gtk
     pkgs.mako
