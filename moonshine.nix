@@ -328,6 +328,7 @@ let
     game: Emulators - Dolphin
     file: ${pkgs.dolphin-emu}/bin/dolphin-emu
     description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
+    assets.box_front: /opt/cumulus/app/art/dolphin.jpg
 
     game: Emulators - Eden
     file: ${pkgs.eden}/bin/eden
@@ -336,6 +337,7 @@ let
     game: Emulators - Xenia
     file: ${pkgs.xenia-edge}/bin/xenia_edge
     description: Xenia is an experimental Xbox 360 emulator.
+    assets.box_front: /opt/cumulus/app/art/xenia.jpg
 
     game: Emulators - PCSX2
     file: ${pkgs.pcsx2}/bin/pcsx2-qt
@@ -432,6 +434,12 @@ pkgs.dockerTools.buildLayeredImage {
       # Pegasus at this dir via game_dirs.txt.
       mkdir -p $out/opt/cumulus/app
       cp ${pegasus-apps-metadata} $out/opt/cumulus/app/metadata.pegasus.txt
+      # Per-emulator boxart for the Pegasus Applications cards (Dolphin + Xenia,
+      # from the user's icons branch). Baked next to the metadata so the
+      # assets.box_front: paths resolve inside the image.
+      mkdir -p $out/opt/cumulus/app/art
+      cp ${./supporting_files/pegasus/art/dolphin.jpg} $out/opt/cumulus/app/art/dolphin.jpg
+      cp ${./supporting_files/pegasus/art/xenia.jpg} $out/opt/cumulus/app/art/xenia.jpg
       chmod 755 $out/opt/moonshine/start.sh
     '')
 
