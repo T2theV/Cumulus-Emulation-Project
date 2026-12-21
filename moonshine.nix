@@ -288,6 +288,10 @@ let
     [[application]]
     title = "Pegasus"
     command = [ "${pkgs.pegasus-frontend}/bin/pegasus-fe" ]
+    # Boxart rendered by Moonlight for this app's tile (the "Pegasus card").
+    # Moonlight shows it in a fixed 200x267 area; moonshine fits the image into
+    # a 600x801 canvas preserving aspect ratio (see webserver boxart handler).
+    boxart = "/opt/moonshine/pegasus-boxart.png"
 
     [application.env]
     QT_QPA_PLATFORM = "xcb"
@@ -420,6 +424,9 @@ pkgs.dockerTools.buildLayeredImage {
       done
       cp ${startup-script} $out/opt/moonshine/start.sh
       cp ${moonshine-config} $out/opt/moonshine/config.toml
+      # Boxart (app icon) shown by Moonlight for the Pegasus card. Sourced from
+      # the repo's icons/ folder (user's final icon, 628x888 ~ 200:267 ratio).
+      cp ${./supporting_files/icons/Cumulus_Scaled.png} $out/opt/moonshine/pegasus-boxart.png
       # Baked Pegasus "Applications" metadata (eval-time store paths, so it
       # tracks the pinned emulators across rebuilds). The startup script points
       # Pegasus at this dir via game_dirs.txt.
