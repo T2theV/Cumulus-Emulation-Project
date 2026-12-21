@@ -324,6 +324,7 @@ let
     game: Emulators - RPCS3
     file: ${pkgs.rpcs3}/bin/rpcs3
     description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger written in C++.
+    assets.box_front: /opt/cumulus/app/art/rpcs3.jpg
 
     game: Emulators - Dolphin
     file: ${pkgs.dolphin-emu}/bin/dolphin-emu
@@ -333,6 +334,7 @@ let
     game: Emulators - Eden
     file: ${pkgs.eden}/bin/eden
     description: Eden is a high-performance, homebrew-focused Nintendo Switch emulator.
+    assets.box_front: /opt/cumulus/app/art/eden.jpg
 
     game: Emulators - Xenia
     file: ${pkgs.xenia-edge}/bin/xenia_edge
@@ -342,6 +344,7 @@ let
     game: Emulators - PCSX2
     file: ${pkgs.pcsx2}/bin/pcsx2-qt
     description: PCSX2 is a free and open-source PlayStation 2 emulator.
+    assets.box_front: /opt/cumulus/app/art/pcsx2.jpg
 
     game: Emulators - Flycast
     file: ${pkgs.flycast}/bin/flycast
@@ -350,10 +353,12 @@ let
     game: Emulators - RMG
     file: ${pkgs.rmg}/bin/RMG
     description: RMG is a Nintendo 64 emulator for Linux.
+    assets.box_front: /opt/cumulus/app/art/rmg.jpg
 
     game: Emulators - XEMU
     file: ${pkgs.xemu}/bin/xemu
     description: xemu is an open-source Xbox emulator based on QEMU.
+    assets.box_front: /opt/cumulus/app/art/xemu.jpg
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
@@ -434,12 +439,18 @@ pkgs.dockerTools.buildLayeredImage {
       # Pegasus at this dir via game_dirs.txt.
       mkdir -p $out/opt/cumulus/app
       cp ${pegasus-apps-metadata} $out/opt/cumulus/app/metadata.pegasus.txt
-      # Per-emulator boxart for the Pegasus Applications cards (Dolphin + Xenia,
-      # from the user's icons branch). Baked next to the metadata so the
-      # assets.box_front: paths resolve inside the image.
+      # Per-emulator boxart for the Pegasus Applications cards (from the user's
+      # icon-branch uploads: Dolphin, Xenia, RPCS3, Eden, PCSX2, RMG, XEMU).
+      # Baked next to the metadata so the assets.box_front: paths resolve
+      # inside the image.
       mkdir -p $out/opt/cumulus/app/art
       cp ${./supporting_files/pegasus/art/dolphin.jpg} $out/opt/cumulus/app/art/dolphin.jpg
       cp ${./supporting_files/pegasus/art/xenia.jpg} $out/opt/cumulus/app/art/xenia.jpg
+      cp ${./supporting_files/pegasus/art/rpcs3.jpg} $out/opt/cumulus/app/art/rpcs3.jpg
+      cp ${./supporting_files/pegasus/art/eden.jpg} $out/opt/cumulus/app/art/eden.jpg
+      cp ${./supporting_files/pegasus/art/pcsx2.jpg} $out/opt/cumulus/app/art/pcsx2.jpg
+      cp ${./supporting_files/pegasus/art/rmg.jpg} $out/opt/cumulus/app/art/rmg.jpg
+      cp ${./supporting_files/pegasus/art/xemu.jpg} $out/opt/cumulus/app/art/xemu.jpg
       chmod 755 $out/opt/moonshine/start.sh
     '')
 
