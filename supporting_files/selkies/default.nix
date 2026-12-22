@@ -261,7 +261,6 @@ pkgs.dockerTools.buildLayeredImage {
   fakeRootCommands = ''
     mkdir -p tmp/.X11-unix
     chmod 1777 tmp tmp/.X11-unix
-    chown -R 1000:1000 home run
     # --- GPU (Mesa / GBM hardware acceleration) -------------------------
     # nix libgbm searches /run/opengl-driver/lib/gbm for its GBM backend, and
     # the amdgpu DRI driver lives in the same mesa output, so expose the whole
@@ -274,6 +273,15 @@ pkgs.dockerTools.buildLayeredImage {
     ln -sf ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json etc/glvnd/egl_vendor.d/50_mesa.json
     ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json home/selkies/.config/vulkan/icd.d/radeon_icd.x86_64.json
     ln -sfn ${pkgs.libgbm}/lib/libgbm.so.1 opt/selkies/lib/selkies/libgbm.so.1
+    # Ownership pass runs LAST, deliberately. The GPU wiring above creates
+    # home/selkies/.config (vulkan icd.d) as root, but the first-boot seeder
+    # (overall.sh) runs as the unprivileged container user (uid 1000). If .config
+    # stays root:root the seeder hits EACCES creating .config/pegasus-frontend,
+    # .config/eden, .config/rpcs3, ... and NOTHING is seeded -- Pegasus never
+    # receives game_dirs.txt and reports no ROMs. Chowning home after the GPU
+    # wiring leaves .config owned by the container user so the seeder can write.
+    # -h keeps the nix-store symlink targets (vulkan ICD json) untouched.
+    chown -Rh 1000:1000 home run
   '';
 
   config = {
