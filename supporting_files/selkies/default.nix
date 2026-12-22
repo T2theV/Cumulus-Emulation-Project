@@ -50,19 +50,19 @@ let
   pkgs = import nixpkgs {
     config.allowUnfree = true;
     overlays = [
-      (import ./overlays/xenia-edge-overlay.nix)
-      (import ./overlays/eden-overlay.nix)
-      (import ./overlays/eden-overlay-hash.nix)
-      (import ./overlays/dolphin-emu-overlay.nix)
-      (import ./overlays/dolphin-emu-overlay-hash.nix)
-      (import ./overlays/flycast-overlay.nix)
-      (import ./overlays/flycast-overlay-hash.nix)
-      (import ./overlays/pcsx2-overlay.nix)
-      (import ./overlays/pcsx2-overlay-hash.nix)
-      (import ./overlays/rmg-overlay.nix)
-      (import ./overlays/rmg-overlay-hash.nix)
-      (import ./overlays/rpcs3-overlay.nix)
-      (import ./overlays/rpcs3-overlay-hash.nix)
+      (import ../../overlays/xenia-edge-overlay.nix)
+      (import ../../overlays/eden-overlay.nix)
+      (import ../../overlays/eden-overlay-hash.nix)
+      (import ../../overlays/dolphin-emu-overlay.nix)
+      (import ../../overlays/dolphin-emu-overlay-hash.nix)
+      (import ../../overlays/flycast-overlay.nix)
+      (import ../../overlays/flycast-overlay-hash.nix)
+      (import ../../overlays/pcsx2-overlay.nix)
+      (import ../../overlays/pcsx2-overlay-hash.nix)
+      (import ../../overlays/rmg-overlay.nix)
+      (import ../../overlays/rmg-overlay-hash.nix)
+      (import ../../overlays/rpcs3-overlay.nix)
+      (import ../../overlays/rpcs3-overlay-hash.nix)
     ];
   };
 
@@ -103,18 +103,18 @@ let
   cumulusEmuCanned = pkgs.runCommand "cumulus-emu-canned" { } ''
     mkdir -p $out
     mkdir -p $out/etc/cumulus-emu
-    cp -r ${./gadgets/root/config} $out/etc/cumulus-emu/config
-    cp -r ${./gadgets/root/local} $out/etc/cumulus-emu/local
-    cp ${./gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
+    cp -r ${../../gadgets/root/config} $out/etc/cumulus-emu/config
+    cp -r ${../../gadgets/root/local} $out/etc/cumulus-emu/local
+    cp ${../../gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
     chmod +x $out/etc/cumulus-emu/overall.sh
     # PS3FirmwareInstall gadget -> /etc/cumulus-emu/PS3FirmwareInstall/
-    cp -r ${./gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
+    cp -r ${../../gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
     chmod +x $out/etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
     # EdenFirmwareInstall gadget -> /etc/cumulus-emu/EdenFirmwareInstall/
-    cp -r ${./gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
+    cp -r ${../../gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
     chmod +x $out/etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
     # XboxHddRestore gadget -> /etc/cumulus-emu/XboxHddRestore/
-    cp -r ${./gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
+    cp -r ${../../gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
     chmod +x $out/etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh
   '';
 
@@ -242,6 +242,17 @@ pkgs.dockerTools.buildLayeredImage {
     pkgs.xemu
     pkgs.rmg
     pkgs.pcsx2
+
+    # GPU: Mesa provides the GBM backend (lib/gbm/dri_gbm.so) and the amdgpu
+    # DRI driver (lib/dri/radeonsi_dri.so); nix libgbm finds its backend under
+    # /run/opengl-driver, so the whole mesa derivation is exposed there (see
+    # fakeRootCommands). pkgs.libgbm supplies the libgbm.so.1 SELKIES dlopens
+    # by name from its RUNPATH. egl-gbm + vulkan-loader cover the EGL-GBM
+    # platform and Vulkan paths. Mirrors gowbase's fix-gpu-renderer wiring.
+    pkgs.mesa
+    pkgs.libgbm
+    pkgs.egl-gbm
+    pkgs.vulkan-loader
   ];
 
   # Runs under fakeroot before the layer tar; lndir does NOT preserve directory
@@ -251,6 +262,18 @@ pkgs.dockerTools.buildLayeredImage {
     mkdir -p tmp/.X11-unix
     chmod 1777 tmp tmp/.X11-unix
     chown -R 1000:1000 home run
+    # --- GPU (Mesa / GBM hardware acceleration) -------------------------
+    # nix libgbm searches /run/opengl-driver/lib/gbm for its GBM backend, and
+    # the amdgpu DRI driver lives in the same mesa output, so expose the whole
+    # mesa derivation there. SELKIES dlopens libgbm.so.1 by name from its own
+    # RUNPATH ($ORIGIN/../lib/selkies), so link it into the bundle lib dir too.
+    # glvnd EGL vendor + Vulkan ICD cover the EGL/Vulkan paths. Mirrors
+    # gowbase's fix-gpu-renderer.
+    mkdir -p etc/glvnd/egl_vendor.d home/selkies/.config/vulkan/icd.d
+    ln -sfn ${pkgs.mesa} run/opengl-driver
+    ln -sf ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json etc/glvnd/egl_vendor.d/50_mesa.json
+    ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json home/selkies/.config/vulkan/icd.d/radeon_icd.x86_64.json
+    ln -sfn ${pkgs.libgbm}/lib/libgbm.so.1 opt/selkies/lib/selkies/libgbm.so.1
   '';
 
   config = {
