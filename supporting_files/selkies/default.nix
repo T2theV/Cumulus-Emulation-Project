@@ -79,6 +79,12 @@ let
   # (mesa, glibc, xorg, wayland, ...) resolve to identical store paths.
   selkiesPkg = import ../selkies-source/default.nix { inherit pkgs; };
 
+  # Interposer addon libraries (input-interposer + fake-udev) from the same
+  # pinned tree. The session command preloads them into the app tree via
+  # SELKIES_INTERPOSER / FAKE_UDEV_LIB (APPLICATION_PRELOADS in
+  # crates/selkies/src/commands/session.rs); children inherit LD_PRELOAD.
+  interposersPkg = import ../selkies-interposer/default.nix { inherit pkgs; };
+
   # Web client bundle: scripts/ci/build-web.sh runs `npm ci` on the committed
   # lockfiles (web/selkies-web-core, then web/selkies-dashboard with
   # SELKIES_INJECT=1) and writes dist/web. The source-built server embeds no
@@ -277,6 +283,9 @@ pkgs.dockerTools.buildLayeredImage {
     # Web client bundle served from disk via SELKIES_WEB_BUNDLE (the source
     # build embeds no client).
     webClient
+    # Interposer addons: gamepad input without /dev/uinput. SELKIES_INTERPOSER
+    # / FAKE_UDEV_LIB in Env name them; the session command preloads them.
+    interposersPkg
     # Terminal + frontend + emulator set (closures land under /nix/store
     # inside the image; merged-tree symlinks resolve against them).
     pkgs.foot
@@ -360,6 +369,15 @@ pkgs.dockerTools.buildLayeredImage {
       # Xwayland for X11 clients: pixelflux names its executable via
       # PIXELFLUX_XWAYLAND and prepends its dir to the child PATH (xwm.rs).
       "PIXELFLUX_XWAYLAND=${pkgs.xwayland}/bin/Xwayland"
+      # Gamepad interposers (no /dev/uinput): the session command preloads
+      # SELKIES_INTERPOSER into the app tree (APPLICATION_PRELOADS) and
+      # children inherit LD_PRELOAD, so the browser pad reaches emulators
+      # over selkies' unix sockets. fake-udev reports the four virtual pads
+      # to libudev-discovering apps (SDL2/Flycast); everything else passes
+      # through to the real libudev named by SELKIES_REAL_LIBUDEV.
+      "SELKIES_INTERPOSER=${interposersPkg}/lib/selkies_input_interposer.so"
+      "FAKE_UDEV_LIB=${interposersPkg}/lib/libudev.so.1"
+      "SELKIES_REAL_LIBUDEV=${pkgs.eudev.lib}/lib/libudev.so.1"
     ];
   };
 }
