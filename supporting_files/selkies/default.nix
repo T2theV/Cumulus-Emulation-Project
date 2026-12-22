@@ -1,13 +1,21 @@
 # selkies.nix — Selkies streaming image via dockerTools.buildLayeredImage.
 #
-# Bundles the upstream self-contained glibc release bundle
-# (selkies-<ver>-x86_64-linux-gnu.tar.gz) at /opt/selkies with selkies/
-# selkies-desktop symlinked onto /usr/bin, plus the foot terminal, Pegasus
-# frontend and the emulator set (xenia-edge, eden, dolphin, flycast, rpcs3,
-# xemu, rmg, pcsx2) from the repo overlays. Emulator packages come from the
-# same nixpkgs revision + overlays as gowbase.nix, so their store paths are
-# shared with the GOW images. Also ships the cumulus first-boot init: the
-# canned-config seeder and the PS3 (RPCS3) + Eden (Switch) firmware gadgets.
+# SELKIES IS BUILT FROM SOURCE: the Rust workspace is compiled via
+# supporting_files/selkies-source/default.nix (buildRustPackage) against the
+# same nixpkgs revision + overlays, so its runtime closure shares store paths
+# with the GOW/emulator packages. buildLayeredImage's includeStorePaths places
+# every contents entry's full closure under /nix/store in the image, so the
+# binary's absolute interpreter/RPATH references resolve at runtime. The
+# upstream self-contained glibc bundle is no longer used.
+#
+# The web client is NOT embedded in the source build (crates/selkies/build.rs
+# embeds dist/web only if present); it is built separately with npm
+# (scripts/ci/build-web.sh) and served from disk via SELKIES_WEB_BUNDLE.
+#
+# Also included: the foot terminal, Pegasus frontend and the emulator set
+# (xenia-edge, eden, dolphin, flycast, rpcs3, xemu, rmg, pcsx2) from the repo
+# overlays, plus the cumulus first-boot init: the canned-config seeder and the
+# PS3 (RPCS3) + Eden (Switch) firmware gadgets.
 #
 # Runtime contract:
 #   docker run --rm -it --shm-size=2g -p 3001:3001 \
@@ -66,29 +74,60 @@ let
     ];
   };
 
-  # Release bundle, checksum from the release's published SHA256SUMS (GitHub-attested).
-  src = pkgs.fetchurl {
-    url = "https://github.com/selkies-project/selkies/releases/download/${version}/selkies-${version}-x86_64-linux-gnu.tar.gz";
-    hash = "sha256:2b8d365558fbbe7fcabc5b40dc5b1be4a2a633c2111ae1e5e354d6daa7bc8cda";
+  # Selkies server built from source (Rust workspace) with the same nixpkgs
+  # revision + overlays as the emulator packages, so shared dependencies
+  # (mesa, glibc, xorg, wayland, ...) resolve to identical store paths.
+  selkiesPkg = import ../selkies-source/default.nix { inherit pkgs; };
+
+  # Web client bundle: scripts/ci/build-web.sh runs `npm ci` on the committed
+  # lockfiles (web/selkies-web-core, then web/selkies-dashboard with
+  # SELKIES_INJECT=1) and writes dist/web. The source-built server embeds no
+  # client; it serves this directory from disk via SELKIES_WEB_BUNDLE (see
+  # crates/selkies/src/http/static_files.rs).
+  webClient = pkgs.stdenv.mkDerivation {
+    pname = "selkies-webclient";
+    inherit version;
+    src = pkgs.fetchFromGitHub {
+      owner = "selkies-project";
+      repo = "selkies";
+      rev = "d671debc46e0bc513ecfd604a670ccbf2b795b3a"; # the 2.3.1 release commit
+      hash = "sha256-+T54UXIoqd7KVGVVzaxzVeKxzeezEkmE4UqlxOgyhsY=";
+    };
+    nativeBuildInputs = [ pkgs.nodejs_22 ];
+    # npm ci writes node_modules next to the lockfiles, so the read-only
+    # store path $src must be copied into the writable build directory; HOME
+    # is redirected too because the sandbox's /homeless-shelter is read-only
+    # (npm wants ~/.npm/_logs).
+    buildCommand = ''
+      export HOME="$TMPDIR/home"
+      mkdir -p "$HOME"
+      # node ignores SSL_CERT_FILE; without NODE_EXTRA_CA_CERTS every npm
+      # fetch fails with UNABLE_TO_GET_ISSUER_CERT_LOCALLY against the
+      # nix sandbox CA bundle.
+      export NODE_EXTRA_CA_CERTS="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+      cp -r "$src" repo
+      # Store paths are 555; plain cp copies those bits, so the tree needs
+      # write permission before npm ci can create node_modules inside it.
+      chmod -R u+w repo
+      cd repo
+      sh scripts/ci/build-web.sh
+      mkdir -p "$out"
+      cp -r dist/web "$out/web"
+      test -f "$out/web/index.html"
+    '';
   };
 
-  # Image layout: bundle at /opt/selkies, /usr/bin symlinks, baked user 1000,
-  # /tmp 1777, /run/user/1000, passwd/group entries. No s6, no cont-init, no gosu.
+  # Image layout: /usr/bin symlinks to the source-built wrappers, baked user
+  # 1000, /tmp 1777, /run/user/1000, passwd/group entries. No s6, no cont-init,
+  # no gosu. The nix-built binaries carry absolute /nix/store interpreter +
+  # RPATH references; buildLayeredImage (includeStorePaths) places the whole
+  # closure of every contents entry under /nix/store in the image, so no FHS
+  # glibc shims are needed.
   rootfs = pkgs.runCommand "selkies-rootfs" { } ''
-    mkdir -p $out/opt/selkies $out/usr/bin $out/home/selkies $out/tmp \
-             $out/run/user/1000 $out/etc $out/lib64 $out/lib/x86_64-linux-gnu
-    tar -xzf ${src} --strip-components=1 -C $out/opt/selkies
-    ln -s /opt/selkies/bin/selkies $out/usr/bin/selkies
-    ln -s /opt/selkies/bin/selkies-desktop $out/usr/bin/selkies-desktop
-    # The release bundle is built against standard glibc paths (interpreter
-    # /lib64/ld-linux-x86-64.so.2). Expose nixpkgs glibc at the FHS locations
-    # the loader searches, plus libgcc_s from the libgcc package.
-    ln -s ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 $out/lib64/ld-linux-x86-64.so.2
-    for f in ${pkgs.glibc}/lib/*.so*; do
-      ln -s $f $out/lib/x86_64-linux-gnu/$(basename $f)
-    done
-    ln -s ${pkgs.libgcc}/lib/libgcc_s.so.1 $out/lib/x86_64-linux-gnu/libgcc_s.so.1
-    ln -s ${pkgs.libgcc}/lib/libgcc_s.so.1 $out/lib64/libgcc_s.so.1
+    mkdir -p $out/usr/bin $out/home/selkies $out/tmp \
+             $out/run/user/1000 $out/etc
+    ln -s ${selkiesPkg}/bin/selkies $out/usr/bin/selkies
+    ln -s ${selkiesPkg}/bin/selkies-desktop $out/usr/bin/selkies-desktop
     chmod 1777 $out/tmp
     chmod 0700 $out/run/user/1000
     printf '%s\n' 'selkies:x:1000:1000:Selkies:/home/selkies:/bin/sh' > $out/etc/passwd
@@ -230,6 +269,14 @@ pkgs.dockerTools.buildLayeredImage {
     pkgs.busybox
     pkgs.bash
     pkgs.dockerTools.usrBinEnv
+    # Source-built selkies server (Rust workspace). Its closure (glibc, libgbm,
+    # mesa, libvpx, x264, x265, svt-av1, dav1d, libde265, libinput, eudev,
+    # pulseaudio, alsa, wayland, xorg, ...) lands under /nix/store via
+    # includeStorePaths, which is what the binaries' RPATH/interpreter need.
+    selkiesPkg
+    # Web client bundle served from disk via SELKIES_WEB_BUNDLE (the source
+    # build embeds no client).
+    webClient
     # Terminal + frontend + emulator set (closures land under /nix/store
     # inside the image; merged-tree symlinks resolve against them).
     pkgs.foot
@@ -253,6 +300,15 @@ pkgs.dockerTools.buildLayeredImage {
     pkgs.libgbm
     pkgs.egl-gbm
     pkgs.vulkan-loader
+    # Xwayland: the compositor starts it for X11 clients (pixelflux xwm.rs).
+    # Without it every X11 app fails; PIXELFLUX_XWAYLAND in Env names it.
+    pkgs.xwayland
+    # gamescope: nested compositor the session can run apps under (e.g.
+    # SELKIES_AUTOSTART="gamescope pegasus-fe"). It handles X11 clients via
+    # its own Xwayland and presents a fixed-resolution surface to the selkies
+    # compositor; its Vulkan renderer needs the RADV ICD discoverable by the
+    # loader (etc/vulkan/icd.d, wired in fakeRootCommands).
+    pkgs.gamescope
   ];
 
   # Runs under fakeroot before the layer tar; lndir does NOT preserve directory
@@ -268,11 +324,15 @@ pkgs.dockerTools.buildLayeredImage {
     # RUNPATH ($ORIGIN/../lib/selkies), so link it into the bundle lib dir too.
     # glvnd EGL vendor + Vulkan ICD cover the EGL/Vulkan paths. Mirrors
     # gowbase's fix-gpu-renderer.
-    mkdir -p etc/glvnd/egl_vendor.d home/selkies/.config/vulkan/icd.d
+    mkdir -p etc/glvnd/egl_vendor.d etc/vulkan/icd.d home/selkies/.config/vulkan/icd.d
     ln -sfn ${pkgs.mesa} run/opengl-driver
     ln -sf ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json etc/glvnd/egl_vendor.d/50_mesa.json
+    ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json etc/vulkan/icd.d/radeon_icd.x86_64.json
     ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json home/selkies/.config/vulkan/icd.d/radeon_icd.x86_64.json
-    ln -sfn ${pkgs.libgbm}/lib/libgbm.so.1 opt/selkies/lib/selkies/libgbm.so.1
+    # The source-built selkies finds libgbm.so.1 through its own RUNPATH
+    # (nixpkgs libgbm is in its closure, placed under /nix/store by
+    # includeStorePaths), so the release bundle's $ORIGIN/../lib/selkies shim
+    # is no longer needed.
     # Ownership pass runs LAST, deliberately. The GPU wiring above creates
     # home/selkies/.config (vulkan icd.d) as root, but the first-boot seeder
     # (overall.sh) runs as the unprivileged container user (uid 1000). If .config
@@ -294,6 +354,12 @@ pkgs.dockerTools.buildLayeredImage {
       "XDG_RUNTIME_DIR=/run/user/1000"
       # Gadget installers: never open the Foot window (headless mode).
       "CUMULUS_FW_NO_FOOT=1"
+      # Web client: the source-built server embeds none; serve the npm-built
+      # bundle from disk (crates/selkies/src/http/static_files.rs).
+      "SELKIES_WEB_BUNDLE=${webClient}/web"
+      # Xwayland for X11 clients: pixelflux names its executable via
+      # PIXELFLUX_XWAYLAND and prepends its dir to the child PATH (xwm.rs).
+      "PIXELFLUX_XWAYLAND=${pkgs.xwayland}/bin/Xwayland"
     ];
   };
 }
