@@ -377,7 +377,7 @@ pkgs.dockerTools.buildLayeredImage {
       # through to the real libudev named by SELKIES_REAL_LIBUDEV.
       "SELKIES_INTERPOSER=${interposersPkg}/lib/selkies_input_interposer.so"
       "FAKE_UDEV_LIB=${interposersPkg}/lib/libudev.so.1"
-      "SELKIES_REAL_LIBUDEV=${pkgs.eudev.lib}/lib/libudev.so.1"
+      "SELKIES_REAL_LIBUDEV=${pkgs.eudev}/lib/libudev.so.1"
     ];
   };
 }
