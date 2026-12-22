@@ -286,6 +286,9 @@ pkgs.dockerTools.buildLayeredImage {
     # Interposer addons: gamepad input without /dev/uinput. SELKIES_INTERPOSER
     # / FAKE_UDEV_LIB in Env name them; the session command preloads them.
     interposersPkg
+    # Real libudev for fake-udev's passthrough (SELKIES_REAL_LIBUDEV); eudev
+    # is not otherwise in the closure, so it must be a contents entry.
+    pkgs.eudev
     # Terminal + frontend + emulator set (closures land under /nix/store
     # inside the image; merged-tree symlinks resolve against them).
     pkgs.foot
