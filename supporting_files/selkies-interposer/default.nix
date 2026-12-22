@@ -14,6 +14,14 @@
 # through it). Everything else passes through to the real libudev, named by
 # SELKIES_REAL_LIBUDEV; without it only the virtual gamepads are visible.
 # Its path is named by FAKE_UDEV_LIB, also preloaded by the session command.
+#
+# v4l2-interposer: presents a virtual V4L2 capture device (/dev/video0) fed by
+# the pixelflux virtual camera over its unix socket, so the browser webcam
+# reaches unmodified consumers (Chromium, Firefox, ffmpeg, v4l2-ctl) with no
+# v4l2loopback kernel module and no /dev/video* device. Its path is named by
+# SELKIES_WEBCAM_INTERPOSER; the session command preloads it too. Built without
+# the optional PipeWire frame backend (Makefile supports both); the unix-socket
+# frame source is the primary path and needs no extra dependency.
 { pkgs ? import <nixpkgs> { config.allowUnfree = true; } }:
 
 let
@@ -46,6 +54,11 @@ pkgs.stdenv.mkDerivation {
     ln -sf libudev.so.1.0.0-fake libudev.so.1
     ln -sf libudev.so.1.0.0-fake libudev.so
     ln -sf selkies_input_interposer.so selkies_joystick_interposer.so
+    # V4L2 webcam interposer (mirrors addons/v4l2-interposer/Makefile, built
+    # without the optional PipeWire frame backend — the unix-socket frame
+    # source from the pixelflux virtual camera is the primary path).
+    $CC -O2 -shared -fPIC -o selkies_v4l2_interposer.so \
+      "$src/addons/v4l2-interposer/v4l2_interposer.c" -ldl -pthread
     runHook postBuild
   '';
 
@@ -53,6 +66,7 @@ pkgs.stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out/lib
     cp selkies_input_interposer.so selkies_joystick_interposer.so \
+       selkies_v4l2_interposer.so \
        libudev.so.1.0.0-fake libudev.so.1 libudev.so $out/lib/
     runHook postInstall
   '';

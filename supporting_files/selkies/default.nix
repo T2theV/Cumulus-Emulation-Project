@@ -341,6 +341,17 @@ pkgs.dockerTools.buildLayeredImage {
     ln -sf ${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json etc/glvnd/egl_vendor.d/50_mesa.json
     ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json etc/vulkan/icd.d/radeon_icd.x86_64.json
     ln -sf ${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json home/selkies/.config/vulkan/icd.d/radeon_icd.x86_64.json
+    # --- base addon: pipewire-pulse audio latency tuning -------------------
+    # addons/base/pipewire-pulse.conf.d/50-selkies-latency.conf. A PulseAudio
+    # client that leaves its buffer to pipewire-pulse gets a 40 ms target here
+    # instead of upstream's 2 s, keeping session/game audio in sync with the
+    # capture selkies streams (base Dockerfile, audio section).
+    mkdir -p etc/pipewire/pipewire-pulse.conf.d
+    printf '%s\n' \
+      'pulse.properties = {' \
+      '    pulse.default.req     = 480/48000' \
+      '    pulse.default.tlength = 1920/48000' \
+      '}' > etc/pipewire/pipewire-pulse.conf.d/50-selkies-latency.conf
     # The source-built selkies finds libgbm.so.1 through its own RUNPATH
     # (nixpkgs libgbm is in its closure, placed under /nix/store by
     # includeStorePaths), so the release bundle's $ORIGIN/../lib/selkies shim
@@ -381,6 +392,10 @@ pkgs.dockerTools.buildLayeredImage {
       "SELKIES_INTERPOSER=${interposersPkg}/lib/selkies_input_interposer.so"
       "FAKE_UDEV_LIB=${interposersPkg}/lib/libudev.so.1"
       "SELKIES_REAL_LIBUDEV=${pkgs.eudev}/lib/libudev.so.1"
+      # Webcam interposer (base addon): the browser camera reaches unmodified
+      # consumers over a virtual /dev/video0 fed by the pixelflux virtual
+      # camera; the session command preloads it via SELKIES_WEBCAM_INTERPOSER.
+      "SELKIES_WEBCAM_INTERPOSER=${interposersPkg}/lib/selkies_v4l2_interposer.so"
     ];
   };
 }
