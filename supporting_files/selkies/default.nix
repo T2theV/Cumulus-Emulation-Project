@@ -1,82 +1,80 @@
-# selkies.nix — Selkies streaming image via dockerTools.buildLayeredImage.
+# supporting_files/selkies/default.nix — pure Selkies streaming image.
 #
-# SELKIES IS BUILT FROM SOURCE: the Rust workspace is compiled via
-# supporting_files/selkies-source/default.nix (buildRustPackage) against the
-# same nixpkgs revision + overlays, so its runtime closure shares store paths
-# with the GOW/emulator packages. buildLayeredImage's includeStorePaths places
-# every contents entry's full closure under /nix/store in the image, so the
-# binary's absolute interpreter/RPATH references resolve at runtime. The
-# upstream self-contained glibc bundle is no longer used.
+# SELKIES ONLY — no emulator references. Builds the Selkies server from source
+# (supporting_files/selkies-source/default.nix, buildRustPackage), the npm-built
+# web client served from disk via SELKIES_WEB_BUNDLE, the LD_PRELOAD interposer
+# addons (gamepad input without /dev/uinput), Xwayland + gamescope, the
+# Mesa/GBM GPU wiring, and the foot terminal so the image starts a session out
+# of the box. buildLayeredImage's includeStorePaths places every contents
+# entry's full closure under /nix/store in the image, so the binaries' absolute
+# interpreter/RPATH references resolve at runtime.
 #
-# The web client is NOT embedded in the source build (crates/selkies/build.rs
-# embeds dist/web only if present); it is built separately with npm
-# (scripts/ci/build-web.sh) and served from disk via SELKIES_WEB_BUNDLE.
+# This file is a FUNCTION so the top-level target (selkies.nix) can layer the
+# emulator set, the Pegasus frontend, the canned configs and the first-boot
+# init on top of it:
 #
-# Also included: the foot terminal, Pegasus frontend and the emulator set
-# (xenia-edge, eden, dolphin, flycast, rpcs3, xemu, rmg, pcsx2) from the repo
-# overlays, plus the cumulus first-boot init: the canned-config seeder and the
-# PS3 (RPCS3) + Eden (Switch) firmware gadgets.
+#   import ./supporting_files/selkies/default.nix { inherit pkgs; ... }
 #
-# Runtime contract:
+# Building it with no arguments yields the plain Selkies image:
+#
+#   nix-build supporting_files/selkies/default.nix   # ghcr.io/t2thev/selkies:base
+#
+# Runtime contract (plain image):
 #   docker run --rm -it --shm-size=2g -p 3001:3001 \
 #     --device /dev/dri/renderD128 --device /dev/dri/card0 \
-#     ghcr.io/t2thev/selkies:latest
+#     ghcr.io/t2thev/selkies:base
 #   - Port 3001: selkies serves its own HTTPS web client (self-signed cert).
-#   - GPU: the bundle opens host driver libs (libgbm + vendor) at runtime;
+#   - GPU: the session opens host driver libs (libgbm + vendor) at runtime;
 #     without them the session falls back to software rendering.
-#   - The default session is the Pegasus frontend (pegasus-fe) on the selkies
-#     WAYLAND backend (its Xwayland runs the X11/Qt app). The Wayland backend
-#     composites headless and runs Xwayland for X11 apps, so the emulators
-#     work too:
-#       SELKIES_AUTOSTART=foot       (or rpcs3, dolphin-emu, ...)
-#       SELKIES_WAYLAND=0            (X11/Xvfb backend instead)
+#   - The default session is the foot terminal on the selkies WAYLAND backend
+#     (SELKIES_AUTOSTART=<cmd> replaces it; SELKIES_WAYLAND=0 selects the X11
+#     backend). Targets replace the default session with their own frontend.
 #   - Env overrides:
-#       PASSWD=<pw>            login password for the web session (REQUIRED —
-#                              the server refuses to start without one)
-#       SELKIES_AUTOSTART=<cmd> session command (default: pegasus-fe)
-#       SELKIES_WAYLAND=<0|1>  backend selector (default 1 = Wayland)
-#       SELKIES_WM=1           built-in window manager (default on)
-#   - Mount the ROMs volume at /ROMs for the first-boot firmware installs and
-#     the game libraries:
-#       -v /home/tim/storage/games:/ROMs
-#     First boot (best-effort, never blocks the session): seeds the canned
-#     emulator defaults from /etc/cumulus-emu into $HOME (only files that do
-#     not exist yet), installs PS3 firmware for RPCS3 from /ROMs/bios/ps3, and
-#     installs Eden (Switch) firmware + keys from /ROMs/bios/switch.
+#       PASSWD=<pw>              login password for the web session (REQUIRED —
+#                                the server refuses to start without one)
+#       SELKIES_AUTOSTART=<cmd>  session command (default: foot)
+#       SELKIES_WAYLAND=<0|1>    backend selector (default 1 = Wayland)
+#       SELKIES_WM=1             built-in window manager (default on)
 #
 # NOTE: every `contents` entry must be a DIRECTORY store path — the
 # customisation layer is a symlinkJoin that runs `lndir` per entry, and
 # lndir dies on file paths ("Not a directory", exit 2). Hence
 # writeShellScriptBin, not writeShellScript.
+{
+  # Caller-supplied nixpkgs set. The default carries NO overlays (the emulator
+  # overlays live in the target): the target (selkies.nix) passes its own
+  # overlaid pkgs so the selkies/interposer source builds share store paths
+  # with the emulator packages.
+  pkgs ? import (fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable") {
+    config.allowUnfree = true;
+  },
+
+  # Image identity. Defaults describe the plain image; the target overrides.
+  name ? "ghcr.io/t2thev/selkies",
+  tag ? "base",
+
+  # Additional contents the target layers on (emulator packages, frontend,
+  # canned configs). Each entry must be a directory store path (see NOTE).
+  extraContents ? [ ],
+
+  # Additional Env entries the target layers on (e.g. CUMULUS_FW_NO_FOOT=1).
+  extraEnv ? [ ],
+
+  # Session command when SELKIES_AUTOSTART is unset (the target overrides it).
+  defaultSession ? "foot",
+
+  # Bash run as the container user immediately before the session starts.
+  # Targets layer their first-boot init here; it may call selkies_log and must
+  # be best-effort (the session starts regardless).
+  initScript ? "",
+}:
+
 let
   version = "2.3.1";
 
-  # Same nixpkgs revision and overlays as gowbase.nix: the emulator/foot/
-  # pegasus derivations are already cached in the build environment, and the
-  # resulting store paths are shared with the GOW images.
-  nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
-  pkgs = import nixpkgs {
-    config.allowUnfree = true;
-    overlays = [
-      (import ../../overlays/xenia-edge-overlay.nix)
-      (import ../../overlays/eden-overlay.nix)
-      (import ../../overlays/eden-overlay-hash.nix)
-      (import ../../overlays/dolphin-emu-overlay.nix)
-      (import ../../overlays/dolphin-emu-overlay-hash.nix)
-      (import ../../overlays/flycast-overlay.nix)
-      (import ../../overlays/flycast-overlay-hash.nix)
-      (import ../../overlays/pcsx2-overlay.nix)
-      (import ../../overlays/pcsx2-overlay-hash.nix)
-      (import ../../overlays/rmg-overlay.nix)
-      (import ../../overlays/rmg-overlay-hash.nix)
-      (import ../../overlays/rpcs3-overlay.nix)
-      (import ../../overlays/rpcs3-overlay-hash.nix)
-    ];
-  };
-
-  # Selkies server built from source (Rust workspace) with the same nixpkgs
-  # revision + overlays as the emulator packages, so shared dependencies
-  # (mesa, glibc, xorg, wayland, ...) resolve to identical store paths.
+  # Selkies server built from source (Rust workspace) against the caller's
+  # nixpkgs revision, so shared dependencies (mesa, glibc, xorg, wayland, ...)
+  # resolve to identical store paths.
   selkiesPkg = import ../selkies-source/default.nix { inherit pkgs; };
 
   # Interposer addon libraries (input-interposer + fake-udev) from the same
@@ -140,29 +138,6 @@ let
     printf '%s\n' 'selkies:x:1000:' > $out/etc/group
   '';
 
-  # Canned emulator defaults + firmware gadgets ("cumulus init"), mirroring
-  # gowbase's cumulus-emu-canned. The trees land in /etc/cumulus-emu; the
-  # startup script seeds them into $HOME and runs the firmware installs on
-  # first boot (slim-image replacement for gowbase's cont-init.d chain:
-  # 40-cumulus-canned, 45-ps3-firmware, 50-eden-firmware).
-  cumulusEmuCanned = pkgs.runCommand "cumulus-emu-canned" { } ''
-    mkdir -p $out
-    mkdir -p $out/etc/cumulus-emu
-    cp -r ${../../gadgets/root/config} $out/etc/cumulus-emu/config
-    cp -r ${../../gadgets/root/local} $out/etc/cumulus-emu/local
-    cp ${../../gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
-    chmod +x $out/etc/cumulus-emu/overall.sh
-    # PS3FirmwareInstall gadget -> /etc/cumulus-emu/PS3FirmwareInstall/
-    cp -r ${../../gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
-    chmod +x $out/etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
-    # EdenFirmwareInstall gadget -> /etc/cumulus-emu/EdenFirmwareInstall/
-    cp -r ${../../gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
-    chmod +x $out/etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
-    # XboxHddRestore gadget -> /etc/cumulus-emu/XboxHddRestore/
-    cp -r ${../../gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
-    chmod +x $out/etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh
-  '';
-
   # Startup script. writeShellScriptBin (NOT writeShellScript): the customisation
   # layer symlinkJoins the contents and runs `lndir` per entry, which requires a
   # DIRECTORY. writeShellScript yields a bare file and lndir dies "Not a directory";
@@ -200,62 +175,23 @@ let
     fi
     args=(--public --https-port 3001 --basic-auth-user "$user" --basic-auth-password "$PASSWD")
 
-    # --- Cumulus first-boot init (best-effort; never blocks the session) ---
-    # Slim-image replacement for gowbase's cont-init.d chain (40-cumulus-canned,
-    # 45-ps3-firmware, 50-eden-firmware). Runs as the container user (uid 1000);
-    # every step is nonfatal.
+    # Logging helper for the optional init hook below.
     selkies_log() { echo "[selkies-init] $*"; }
 
-    # 1. Seed canned emulator defaults: copies /etc/cumulus-emu/{config,local}
-    #    into $HOME/.config and $HOME/.local/share, creating only files that do
-    #    not already exist (a returning user's configs are never clobbered).
-    if [ -f /etc/cumulus-emu/overall.sh ]; then
-      bash /etc/cumulus-emu/overall.sh 2>&1 | sed 's/^/[selkies-init] /' || true
-    fi
+    # --- Optional extra init (targets only; empty for the plain image) -----
+    # Runs as the container user (uid 1000) before the session starts; targets
+    # layer their first-boot init in here. Best-effort: a failure must never
+    # block the session.
+    ${initScript}
 
-    # 2. PS3 firmware for RPCS3, from /ROMs/bios/ps3 (mounted volume), only when
-    #    dev_flash is not already installed. CUMULUS_FW_NO_PAUSE and
-    #    CUMULUS_FW_NO_FOOT keep the gadget headless (no Foot window, no
-    #    Enter-to-continue prompt).
-    ps3_flash="''${HOME}/.config/rpcs3/dev_flash"
-    if [ ! -d "''${ps3_flash}/vsh" ] || [ ! -d "''${ps3_flash}/sys" ]; then
-      if [ -x /etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh ]; then
-        selkies_log "installing PS3 firmware (first boot)..."
-        HOME="''${HOME}" CUMULUS_FW_NO_PAUSE=1 CUMULUS_FW_NO_FOOT=1 \
-          bash /etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh \
-          || selkies_log "ps3 firmware install failed (nonfatal)"
-      fi
-    fi
+    # Session command: SELKIES_AUTOSTART overrides; the fallback is the
+    # defaultSession parameter (foot for the plain image, the target's
+    # frontend for the composed image).
+    session="''${SELKIES_AUTOSTART:-${defaultSession}}"
 
-    # 3. Eden (Switch) firmware + keys, from /ROMs/bios/switch (mounted volume),
-    #    only when a firmware archive is present and none is installed yet.
-    eden_reg="''${HOME}/.local/share/eden/nand/system/Contents/registered"
-    eden_installed=""
-    for f in "''${eden_reg}"/*.nca "''${eden_reg}"/*.NCA; do
-      [ -f "$f" ] && eden_installed="$f" && break
-    done
-    if [ -z "$eden_installed" ]; then
-      eden_fw=""
-      for f in /ROMs/bios/switch/*.zip /ROMs/bios/switch/*.ZIP /ROMs/bios/switch/*.7z; do
-        [ -f "$f" ] && eden_fw="$f" && break
-      done
-      if [ -n "$eden_fw" ] && [ -x /etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh ]; then
-        selkies_log "installing Eden firmware + keys (first boot)..."
-        HOME="''${HOME}" CUMULUS_FW_NO_PAUSE=1 CUMULUS_FW_NO_FOOT=1 \
-        FIRMWARE_DIR=/ROMs/bios/switch KEYS_DIR=/ROMs/bios/switch \
-          bash /etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh \
-          || selkies_log "eden firmware install failed (nonfatal)"
-      fi
-    fi
-
-    # Session command: default is the Pegasus frontend; SELKIES_AUTOSTART
-    # overrides (e.g. SELKIES_AUTOSTART=foot for a terminal).
-    session="''${SELKIES_AUTOSTART:-pegasus-fe}"
-
-    # Backend: Wayland by default. pegasus-fe is an X11/Qt app and runs under
-    # the Wayland backend's Xwayland; the backend also runs a headless
-    # compositor with the built-in WM. SELKIES_WAYLAND=0 selects the X11
-    # backend.
+    # Backend: Wayland by default. The Wayland backend composites headless and
+    # runs Xwayland for X11 clients, so X11 apps work too. SELKIES_WAYLAND=0
+    # selects the X11 backend.
     if [ "''${SELKIES_WAYLAND:-1}" = "1" ]; then
       exec selkies session --wayland --session "$session" --wayland-session "$session" ''${args[@]}
     fi
@@ -265,13 +201,12 @@ let
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
-  name = "ghcr.io/t2thev/selkies";
-  tag = "latest";
+  name = name;
+  tag = tag;
 
   contents = [
     rootfs
     startSelkies
-    cumulusEmuCanned
     pkgs.busybox
     pkgs.bash
     pkgs.dockerTools.usrBinEnv
@@ -289,18 +224,9 @@ pkgs.dockerTools.buildLayeredImage {
     # Real libudev for fake-udev's passthrough (SELKIES_REAL_LIBUDEV); eudev
     # is not otherwise in the closure, so it must be a contents entry.
     pkgs.eudev
-    # Terminal + frontend + emulator set (closures land under /nix/store
-    # inside the image; merged-tree symlinks resolve against them).
+    # Terminal: the default session app of the plain image. Targets layer the
+    # frontend + emulator set on top via extraContents.
     pkgs.foot
-    pkgs.pegasus-frontend
-    pkgs.xenia-edge
-    pkgs.eden
-    pkgs.dolphin-emu
-    pkgs.flycast
-    pkgs.rpcs3
-    pkgs.xemu
-    pkgs.rmg
-    pkgs.pcsx2
 
     # GPU: Mesa provides the GBM backend (lib/gbm/dri_gbm.so) and the amdgpu
     # DRI driver (lib/dri/radeonsi_dri.so); nix libgbm finds its backend under
@@ -321,7 +247,7 @@ pkgs.dockerTools.buildLayeredImage {
     # compositor; its Vulkan renderer needs the RADV ICD discoverable by the
     # loader (etc/vulkan/icd.d, wired in fakeRootCommands).
     pkgs.gamescope
-  ];
+  ] ++ extraContents;
 
   # Runs under fakeroot before the layer tar; lndir does NOT preserve directory
   # modes from the joined store paths, so /tmp's sticky bit and the root-owned
@@ -357,12 +283,11 @@ pkgs.dockerTools.buildLayeredImage {
     # includeStorePaths), so the release bundle's $ORIGIN/../lib/selkies shim
     # is no longer needed.
     # Ownership pass runs LAST, deliberately. The GPU wiring above creates
-    # home/selkies/.config (vulkan icd.d) as root, but the first-boot seeder
-    # (overall.sh) runs as the unprivileged container user (uid 1000). If .config
-    # stays root:root the seeder hits EACCES creating .config/pegasus-frontend,
-    # .config/eden, .config/rpcs3, ... and NOTHING is seeded -- Pegasus never
-    # receives game_dirs.txt and reports no ROMs. Chowning home after the GPU
-    # wiring leaves .config owned by the container user so the seeder can write.
+    # home/selkies/.config (vulkan icd.d) as root, but target images seed app
+    # configs there as the unprivileged container user (uid 1000) on first
+    # boot. If .config stays root:root that seeding hits EACCES creating the
+    # app config dirs and nothing is seeded. Chowning home after the GPU
+    # wiring leaves .config owned by the container user so it can write.
     # -h keeps the nix-store symlink targets (vulkan ICD json) untouched.
     chown -Rh 1000:1000 home run
   '';
@@ -375,8 +300,6 @@ pkgs.dockerTools.buildLayeredImage {
       "PATH=/usr/bin:/bin"
       "HOME=/home/selkies"
       "XDG_RUNTIME_DIR=/run/user/1000"
-      # Gadget installers: never open the Foot window (headless mode).
-      "CUMULUS_FW_NO_FOOT=1"
       # Web client: the source-built server embeds none; serve the npm-built
       # bundle from disk (crates/selkies/src/http/static_files.rs).
       "SELKIES_WEB_BUNDLE=${webClient}/web"
@@ -396,6 +319,6 @@ pkgs.dockerTools.buildLayeredImage {
       # consumers over a virtual /dev/video0 fed by the pixelflux virtual
       # camera; the session command preloads it via SELKIES_WEBCAM_INTERPOSER.
       "SELKIES_WEBCAM_INTERPOSER=${interposersPkg}/lib/selkies_v4l2_interposer.so"
-    ];
+    ] ++ extraEnv;
   };
 }
