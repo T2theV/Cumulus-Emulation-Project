@@ -25,17 +25,18 @@
 # Runtime contract (single public port; adjustments applied 2026-12-25):
 #   docker run -d --name cep-webstation --shm-size=2g -p 3010:3000 \
 #     --device /dev/dri/renderD128 --device /dev/dri/card0 \
-#     -v /home/tim/storage/romshare:/romm/library \
-#     -e PASSWD=<pw> ghcr.io/t2thev/cumulus-emulation-project:webstation
+#     -v /home/tim/storage/games:/ROMs \
+#     -v /home/tim/storage/romshare:/romm/library:ro \
+#     ghcr.io/t2thev/cumulus-emulation-project:webstation
 #   - Port 3000 (container): the nginx front — room UI, broker API/WS, stream.
-#   - ROM_ROOT=/romm/library: mount the RomM library (platform-slug folders)
-#     here; the broker activates only paths under this root.
+#   - /ROMs: firmware install source for the cumulus init (bios/ps3, ...).
+#   - /romm/library: mount the RomM library (platform-slug folders) here; the
+#     broker activates only paths under this root (ROM_ROOT=/romm/library).
+#   - PASSWD: optional in internal-listener mode (basic auth is off); the
+#     control plane is protected by SELKIES_MASTER_TOKEN instead.
 #   - RomM side (config.yml `streaming.containers`): protocol webstation,
 #     host http://<host-ip>:3010, subfolder /streaming, broker_secret =
 #     BROKER_SECRET below. See /opt/data/plans/romm-selkies-webstation-plan.md.
-#   - PASSWD: required by start-selkies; unused by the internal listener but
-#     kept for contract stability (override BROKER_SECRET/SELKIES_MASTER_TOKEN
-#     with -e if you want to rotate them without a rebuild).
 let
   # Same nixpkgs revision and overlays as selkies.nix/gowbase.nix, plus the
   # romm-broker overlay (broker + pyfatx + frontend, pinned in

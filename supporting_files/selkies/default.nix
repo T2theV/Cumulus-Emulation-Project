@@ -184,7 +184,9 @@ let
     # public HTTPS on 3001 with basic auth from PASSWD.
     internalListener=${if internalListener then "1" else "0"}
     if [ "$internalListener" = "1" ]; then
-      args=(--port 8082 --master-token "$SELKIES_MASTER_TOKEN")
+      # Basic auth is on by default in selkies 2.3.1 — turn it off for the
+      # loopback listener; the master token protects the control plane instead.
+      args=(--port 8082 --enable-basic-auth=false --master-token "$SELKIES_MASTER_TOKEN")
     else
       if [ -z "$PASSWD" ]; then
         echo "start-selkies: PASSWD is required (basic auth is on by default)" >&2
