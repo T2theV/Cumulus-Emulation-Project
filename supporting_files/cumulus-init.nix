@@ -10,18 +10,18 @@ let
   cumulusEmuCanned = pkgs.runCommand "cumulus-emu-canned" { } ''
     mkdir -p $out
     mkdir -p $out/etc/cumulus-emu
-    cp -r ${${root}/gadgets/root/config} $out/etc/cumulus-emu/config
-    cp -r ${${root}/gadgets/root/local} $out/etc/cumulus-emu/local
-    cp ${${root}/gadgets/root/overall.sh} $out/etc/cumulus-emu/overall.sh
+    cp -r ${root}/gadgets/root/config $out/etc/cumulus-emu/config
+    cp -r ${root}/gadgets/root/local $out/etc/cumulus-emu/local
+    cp ${root}/gadgets/root/overall.sh $out/etc/cumulus-emu/overall.sh
     chmod +x $out/etc/cumulus-emu/overall.sh
     # PS3FirmwareInstall gadget -> /etc/cumulus-emu/PS3FirmwareInstall/
-    cp -r ${${root}/gadgets/root/PS3FirmwareInstall} $out/etc/cumulus-emu/PS3FirmwareInstall
+    cp -r ${root}/gadgets/root/PS3FirmwareInstall $out/etc/cumulus-emu/PS3FirmwareInstall
     chmod +x $out/etc/cumulus-emu/PS3FirmwareInstall/install-ps3-firmware.sh
     # EdenFirmwareInstall gadget -> /etc/cumulus-emu/EdenFirmwareInstall/
-    cp -r ${${root}/gadgets/root/EdenFirmwareInstall} $out/etc/cumulus-emu/EdenFirmwareInstall
+    cp -r ${root}/gadgets/root/EdenFirmwareInstall $out/etc/cumulus-emu/EdenFirmwareInstall
     chmod +x $out/etc/cumulus-emu/EdenFirmwareInstall/install-eden-firmware.sh
     # XboxHddRestore gadget -> /etc/cumulus-emu/XboxHddRestore/
-    cp -r ${${root}/gadgets/root/XboxHddRestore} $out/etc/cumulus-emu/XboxHddRestore
+    cp -r ${root}/gadgets/root/XboxHddRestore $out/etc/cumulus-emu/XboxHddRestore
     chmod +x $out/etc/cumulus-emu/XboxHddRestore/ensure-xbox-hdd.sh
   '';
 
