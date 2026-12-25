@@ -65,15 +65,17 @@ let
   # derivation and script are used by selkies.nix.
   cumulus = import ./supporting_files/cumulus-init.nix { inherit pkgs; root = ./.; };
 
-  # nginx front: the upstream package with our config replacing the default
-  # (symlinkJoin keeps /bin/nginx, /etc/nginx/mime.types, ...; the merge lands
-  # the config at /etc/nginx/nginx.conf in the image).
+  # nginx front: the upstream package with our config replacing the default.
+  # The package keeps its config under $out/conf (no etc/), so plant the
+  # runtime layout here: /etc/nginx/nginx.conf + /etc/nginx/mime.types (the
+  # config includes mime.types; the merged image tree lands them at /etc).
   nginxFront = pkgs.symlinkJoin {
     name = "webstation-nginx-front";
     paths = [ pkgs.nginx ];
     postBuild = ''
-      rm -f $out/etc/nginx/nginx.conf
+      mkdir -p $out/etc/nginx
       cp ${./supporting_files/webstation/nginx.conf} $out/etc/nginx/nginx.conf
+      cp ${pkgs.nginx}/conf/mime.types $out/etc/nginx/mime.types
     '';
   };
 
@@ -87,8 +89,10 @@ let
   # the session starts regardless.
   wsInit = ''
     # 4. nginx front (single origin; supporting_files/webstation/nginx.conf).
+    #    -c is explicit: the compiled-in default would read the package's own
+    #    conf/nginx.conf from its store path, not ours.
     if command -v nginx >/dev/null 2>&1; then
-      nginx >> /tmp/nginx.log 2>&1 || selkies_log "nginx failed to start"
+      nginx -c /etc/nginx/nginx.conf >> /tmp/nginx.log 2>&1 || selkies_log "nginx failed to start"
       selkies_log "nginx front started (container port 3000)"
     else
       selkies_log "nginx not found on PATH (nonfatal)"
