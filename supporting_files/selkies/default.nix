@@ -136,7 +136,7 @@ let
   # glibc shims are needed.
   rootfs = pkgs.runCommand "selkies-rootfs" { } ''
     mkdir -p $out/usr/bin $out/home/selkies $out/tmp \
-             $out/run/user/1000 $out/etc
+             $out/run/user/1000 $out/etc $out/config
     ln -s ${selkiesPkg}/bin/selkies $out/usr/bin/selkies
     ln -s ${selkiesPkg}/bin/selkies-desktop $out/usr/bin/selkies-desktop
     chmod 1777 $out/tmp
@@ -309,7 +309,11 @@ pkgs.dockerTools.buildLayeredImage {
     # app config dirs and nothing is seeded. Chowning home after the GPU
     # wiring leaves .config owned by the container user so it can write.
     # -h keeps the nix-store symlink targets (vulkan ICD json) untouched.
-    chown -Rh 1000:1000 home run
+    # config: the romm-broker state dir (/config/broker-exports,
+    # broker-imports, rom-cache, broker-emulator.json pid records, emulator
+    # logs) — the broker writes there as uid 1000; without it every launch
+    # dies on FileNotFoundError /config/broker-emulator.tmp (seen 2026-12-25).
+    chown -Rh 1000:1000 home run config
   '';
 
   config = {
