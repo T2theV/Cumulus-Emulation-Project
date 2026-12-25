@@ -45,6 +45,16 @@ in
       rev = srcJson.rev;
       hash = srcJson.hash;
     };
+    postPatch = ''
+      # Starlette 1.x flipped StaticFiles.follow_symlink to False (nixpkgs'
+      # fastapi pulls starlette 1.10). Every file in the merged Nix image tree
+      # is a symlink into the store, so without this the room frontend mounted
+      # as static files answers 404 everywhere. Verified 2026-12-25.
+      substituteInPlace webstation_broker/app.py \
+        --replace-fail \
+        'StaticFiles(directory=settings.FRONTEND_DIST, html=True)' \
+        'StaticFiles(directory=settings.FRONTEND_DIST, html=True, follow_symlink=True)'
+    '';
     propagatedBuildInputs = with pp; [
       fastapi
       uvicorn
