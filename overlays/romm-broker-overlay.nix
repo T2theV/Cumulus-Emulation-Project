@@ -32,7 +32,10 @@ in
   };
 
   romm-broker = pp.buildPythonApplication {
-    pname = "romm-broker";
+    # Upstream project name is "webstation-broker" (pyproject.toml); the
+    # nixpkgs attribute stays romm-broker, but pname must match the PyPI name
+    # or pythonMetadataCheckPhase fails.
+    pname = "webstation-broker";
     version = "0.18.0";
     pyproject = true;
     nativeBuildInputs = [ pp.setuptools pp.wheel ];
