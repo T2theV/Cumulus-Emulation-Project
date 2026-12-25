@@ -41,7 +41,9 @@ in
       uvicorn
       httpx
       pillow
-      pyfatx
+      # Defined in THIS overlay set, so it is not visible through `with pp`;
+      # reference it through the overlay's fixed point instead.
+      final.pyfatx
       opentelemetry-api
     ];
   };
