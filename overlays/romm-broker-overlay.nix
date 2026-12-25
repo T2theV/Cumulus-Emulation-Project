@@ -1,0 +1,48 @@
+# romm-broker-overlay.nix — package romm-broker (the RomM webstation session
+# broker) plus its one dependency missing from nixpkgs (pyfatx).
+#
+# romm-broker: github.com/romm-streaming/romm-broker, pinned rev/hash in
+# romm-broker-src.json (v0.18.0, bec95fe — verified 2026-12-25). Setuptools
+# build backend, entry webstation_broker.main:run, requires python >= 3.11.
+# Deps checked against nixos-unstable (2026-12-25): fastapi 0.162.0,
+# httpx 0.28.1, uvicorn 0.54.0, pillow 13.0.0, opentelemetry-api 1.43.0
+# (satisfies the <1.46 pin). pyfatx is NOT in nixpkgs → hand-packaged from
+# the PyPI sdist (cffi C extension; setup.py distutils build_ext).
+final: prev:
+let
+  pp = prev.python3Packages;
+  srcJson = builtins.fromJSON (builtins.readFile ./romm-broker-src.json);
+in
+{
+  pyfatx = pp.buildPythonPackage {
+    pname = "pyfatx";
+    version = "0.0.8";
+    pyproject = true;
+    src = prev.fetchurl {
+      url = "https://files.pythonhosted.org/packages/8e/6e/55ff48845bf0228df31f2ceb00ca7e8890b862119bd5d62e8751fb45a887/pyfatx-0.0.8.tar.gz";
+      hash = "sha256-t/BE/CzFC9hLl3bKXf1bxySo2/KPX2XP9woSRIXAu1M=";
+    };
+    nativeBuildInputs = [ pp.cffi ];
+    propagatedBuildInputs = [ pp.cffi ];
+  };
+
+  romm-broker = pp.buildPythonApplication {
+    pname = "romm-broker";
+    version = "0.18.0";
+    pyproject = true;
+    src = prev.fetchFromGitHub {
+      owner = srcJson.owner;
+      repo = srcJson.repo;
+      rev = srcJson.rev;
+      hash = srcJson.hash;
+    };
+    propagatedBuildInputs = with pp; [
+      fastapi
+      uvicorn
+      httpx
+      pillow
+      pyfatx
+      opentelemetry-api
+    ];
+  };
+}
