@@ -74,8 +74,13 @@ let
     name = "webstation-nginx-front";
     paths = [ pkgs.nginx ];
     postBuild = ''
-      mkdir -p $out/etc/nginx
+      mkdir -p $out/etc/nginx $out/etc/nginx/tls
       cp ${./supporting_files/webstation/nginx.conf} $out/etc/nginx/nginx.conf
+      cp ${./supporting_files/webstation/tls/cert.pem} $out/etc/nginx/tls/cert.pem
+      cp ${./supporting_files/webstation/tls/key.pem} $out/etc/nginx/tls/key.pem
+      # The nginx worker runs as uid 1000; a 0600 root-owned key would be
+      # unreadable by it.
+      chmod 0644 $out/etc/nginx/tls/key.pem
       cp ${pkgs.nginx}/conf/mime.types $out/etc/nginx/mime.types
     '';
   };
