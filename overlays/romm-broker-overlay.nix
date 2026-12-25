@@ -58,6 +58,11 @@ in
     propagatedBuildInputs = with pp; [
       fastapi
       uvicorn
+      # uvicorn[standard] upstream pulls this in; the nix uvicorn does not.
+      # Without it uvicorn logs "No supported WebSocket library detected" and
+      # every /ws/room upgrade fails -> the webclient never reaches WebRTC
+      # and the stream is a black screen (observed 2026-12-25).
+      websockets
       httpx
       pillow
       # Defined in THIS overlay set, so it is not visible through `with pp`;

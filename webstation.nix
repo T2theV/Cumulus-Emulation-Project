@@ -107,6 +107,36 @@ let
     else
       selkies_log "romm-broker not found on PATH (nonfatal)"
     fi
+
+    # 6. Expose the selkies session environment where the broker reads it.
+    #    Selkies (session mode) writes the session env to a per-session dir,
+    #    /run/user/1000/selkies-session-XXXX/selkies-session-env.json, while
+    #    the broker reads $XDG_RUNTIME_DIR/selkies-session-env.json. Without
+    #    this the broker never learns the session's display and falls back to
+    #    wayland-0/:0, so emulators render outside the streamed session
+    #    (black screen; observed 2026-12-25). The wayland socket is symlinked
+    #    too: the session env names wayland-1 but the broker's own
+    #    XDG_RUNTIME_DIR (/run/user/1000) wins in the merged env, so the
+    #    socket must resolve there as well.
+    (
+      i=0
+      sd=""
+      while [ "$i" -lt 60 ]; do
+        sd=$(ls -d /run/user/1000/selkies-session-* 2>/dev/null | head -1)
+        [ -n "$sd" ] && break
+        i=$((i+1))
+        sleep 1
+      done
+      if [ -n "$sd" ]; then
+        ln -sfn "$sd/selkies-session-env.json" /run/user/1000/selkies-session-env.json
+        for w in "$sd"/wayland-*; do
+          [ -e "$w" ] && ln -sfn "$w" "/run/user/1000/$(basename "$w")"
+        done
+        selkies_log "session env exposed from $sd"
+      else
+        selkies_log "no selkies session dir found after 60s (nonfatal)"
+      fi
+    ) &
   '';
 in
 import ./supporting_files/selkies/default.nix {
