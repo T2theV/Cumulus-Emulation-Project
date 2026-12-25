@@ -22,7 +22,8 @@ in
       url = "https://files.pythonhosted.org/packages/8e/6e/55ff48845bf0228df31f2ceb00ca7e8890b862119bd5d62e8751fb45a887/pyfatx-0.0.8.tar.gz";
       hash = "sha256-t/BE/CzFC9hLl3bKXf1bxySo2/KPX2XP9woSRIXAu1M=";
     };
-    nativeBuildInputs = [ pp.cffi pp.setuptools pp.wheel ];
+    # pyfatx builds libfatx via CMake (build_cffi.py) before the cffi step.
+    nativeBuildInputs = [ pp.cffi pp.setuptools pp.wheel prev.cmake ];
     propagatedBuildInputs = [ pp.cffi ];
   };
 
