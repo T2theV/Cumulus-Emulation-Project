@@ -2,34 +2,44 @@
 #
 # The selkies target image (same emulator set, Pegasus frontend, cumulus init)
 # PLUS the romm-broker session broker, so a running RomM instance can drive
-# the emulators in this image over the Selkies/WebRTC route:
-#   - everything selkies.nix layers (repo overlays + emulators, pegasus-fe,
-#     canned defaults + firmware gadgets) via the shared cumulus-init.nix;
-#   - romm-broker (repo overlay, pinned bec95fe / v0.18.0), started in the
-#     background from the init script (best-effort; the session starts
-#     regardless), logs to /tmp/romm-broker.log.
+# the emulators in this image over the Selkies/WebRTC route.
+#
+# Topology (mirrors the upstream romm-broker docker image, 2026-12-25):
+#   nginx (container port 3000, published by the caller) is the single public
+#   origin and proxies:
+#     /streaming/stream/ -> 127.0.0.1:8082  selkies session (internal listener:
+#                          loopback HTTP, no basic auth; SUBFOLDER=/streaming/stream/)
+#     /streaming/api/    -> 127.0.0.1:8000  romm-broker API
+#     /streaming/ws/     -> 127.0.0.1:8000  romm-broker websocket
+#     /streaming/        -> 127.0.0.1:8000  romm-broker room frontend
+#   The room frontend embeds the stream as the RELATIVE iframe src
+#   "stream/#token=...", which is why selkies' subfolder must be
+#   /streaming/stream/ and everything shares one origin. RomM drives the
+#   broker API with X-Broker-Secret (= BROKER_SECRET below); the broker pushes
+#   per-seat tokens to selkies' control API with the master token (secure mode).
 #
 # Build:
 #   nix-build webstation.nix
 #   # ghcr.io/t2thev/cumulus-emulation-project:webstation
 #
-# Runtime contract (first-iteration defaults; adjustments deferred until after
-# the image is built — see /opt/data/plans/romm-selkies-webstation-plan.md):
-#   docker run --rm -it --shm-size=2g -p 3001:3001 -p 8000:8000 \
+# Runtime contract (single public port; adjustments applied 2026-12-25):
+#   docker run -d --name cep-webstation --shm-size=2g -p 3010:3000 \
 #     --device /dev/dri/renderD128 --device /dev/dri/card0 \
-#     -v /home/tim/storage/games:/ROMs \
+#     -v /home/tim/storage/romshare:/romm/library \
 #     -e PASSWD=<pw> ghcr.io/t2thev/cumulus-emulation-project:webstation
-#   - Port 3001: selkies web client; port 8000: romm-broker (uvicorn).
-#   - ROM_ROOT=/ROMs: the broker activates only paths under this root; mount
-#     the RomM library (platform-slug folders) here.
-#   - RomM side: add a `webstation` container under `streaming.containers`
-#     in RomM's config.yml pointing at this image's broker (same SUBFOLDER).
-#   - First iteration runs BROKER_DEV_MODE=true (no secret required, no auth);
-#     SELKIES_CONTROL_URL is left unset (broker probes 127.0.0.1:8082/8083 —
-#     wire it to this image's selkies endpoint after the first build).
+#   - Port 3000 (container): the nginx front — room UI, broker API/WS, stream.
+#   - ROM_ROOT=/romm/library: mount the RomM library (platform-slug folders)
+#     here; the broker activates only paths under this root.
+#   - RomM side (config.yml `streaming.containers`): protocol webstation,
+#     host http://<host-ip>:3010, subfolder /streaming, broker_secret =
+#     BROKER_SECRET below. See /opt/data/plans/romm-selkies-webstation-plan.md.
+#   - PASSWD: required by start-selkies; unused by the internal listener but
+#     kept for contract stability (override BROKER_SECRET/SELKIES_MASTER_TOKEN
+#     with -e if you want to rotate them without a rebuild).
 let
   # Same nixpkgs revision and overlays as selkies.nix/gowbase.nix, plus the
-  # romm-broker overlay (broker + pyfatx, pinned in overlays/romm-broker-src.json).
+  # romm-broker overlay (broker + pyfatx + frontend, pinned in
+  # overlays/romm-broker-src.json).
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
   pkgs = import nixpkgs {
     config.allowUnfree = true;
@@ -55,11 +65,36 @@ let
   # derivation and script are used by selkies.nix.
   cumulus = import ./supporting_files/cumulus-init.nix { inherit pkgs; root = ./.; };
 
-  # Broker launch, appended after the cumulus init. Best-effort and
-  # backgrounded: the session starts regardless. Dev mode on the first
-  # iteration (BROKER_DEV_MODE=true in extraEnv below) so no secret is needed.
-  brokerInit = ''
-    # 4. romm-broker: session broker for RomM-driven streaming. Backgrounded;
+  # nginx front: the upstream package with our config replacing the default
+  # (symlinkJoin keeps /bin/nginx, /etc/nginx/mime.types, ...; the merge lands
+  # the config at /etc/nginx/nginx.conf in the image).
+  nginxFront = pkgs.symlinkJoin {
+    name = "webstation-nginx-front";
+    paths = [ pkgs.nginx ];
+    postBuild = ''
+      rm -f $out/etc/nginx/nginx.conf
+      cp ${./supporting_files/webstation/nginx.conf} $out/etc/nginx/nginx.conf
+    '';
+  };
+
+  # Build-time secrets (rotate with -e at runtime if desired):
+  #   brokerSecret     -> BROKER_SECRET (X-Broker-Secret from RomM)
+  #   selkiesMaster    -> SELKIES_MASTER_TOKEN (broker -> selkies control plane)
+  brokerSecret = "5ab0539c451e4120f75a30467ff3c913616fc8f2b19ee08e86ae6642c20ebd98";
+  selkiesMaster = "4616e5d5498d304c0742cffc06e6ba2b61278be3850b5d23aafcce3efd38ca0c";
+
+  # Target init, appended after the cumulus init. Best-effort and backgrounded:
+  # the session starts regardless.
+  wsInit = ''
+    # 4. nginx front (single origin; supporting_files/webstation/nginx.conf).
+    if command -v nginx >/dev/null 2>&1; then
+      nginx >> /tmp/nginx.log 2>&1 || selkies_log "nginx failed to start"
+      selkies_log "nginx front started (container port 3000)"
+    else
+      selkies_log "nginx not found on PATH (nonfatal)"
+    fi
+
+    # 5. romm-broker: session broker for RomM-driven streaming. Backgrounded;
     #    logs to /tmp/romm-broker.log.
     if command -v webstation-broker >/dev/null 2>&1; then
       webstation-broker >> /tmp/romm-broker.log 2>&1 &
@@ -74,6 +109,8 @@ import ./supporting_files/selkies/default.nix {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
   tag = "webstation";
   defaultSession = "pegasus-fe";
+  # Loopback-only selkies behind the nginx front (see topology above).
+  internalListener = true;
   extraContents = [
     # Frontend: the default session of the target image.
     pkgs.pegasus-frontend
@@ -87,22 +124,43 @@ import ./supporting_files/selkies/default.nix {
     pkgs.xemu
     pkgs.rmg
     pkgs.pcsx2
+    # xdotool: the broker's window-focus helper (dolphin/flycast/ppspp).
+    pkgs.xdotool
     # Canned emulator defaults + firmware gadgets (/etc/cumulus-emu).
     cumulus.cumulusEmuCanned
-    # RomM webstation session broker (+ its pyfatx dependency via closure).
+    # RomM webstation session broker (+ pyfatx via closure) and its room
+    # frontend (vite dist -> /usr/share/webstation-broker/www).
     pkgs.romm-broker
+    pkgs.romm-broker-frontend
+    # nginx front.
+    nginxFront
   ];
   extraEnv = [
     # Gadget installers: never open the Foot window (headless mode).
     "CUMULUS_FW_NO_FOOT=1"
-    # romm-broker (upstream defaults from webstation_broker/settings.py, read
-    # 2026-12-25): bind all interfaces so RomM can reach it; dev mode on the
-    # first iteration (no secret); ROM library root; standard subfolder.
+    # romm-broker (webstation_broker/settings.py, read 2026-12-25): bind all
+    # interfaces (the nginx front dials it), secret-protected API (no dev
+    # mode), library root = the mounted RomM library, standard subfolder.
     "BROKER_HOST=0.0.0.0"
     "BROKER_PORT=8000"
-    "BROKER_DEV_MODE=true"
-    "ROM_ROOT=/ROMs"
+    "BROKER_SECRET=${brokerSecret}"
+    "ROM_ROOT=/romm/library"
     "SUBFOLDER=/streaming/"
+    # selkies: internal listener under the front's stream subfolder, control
+    # URL the broker dials for token pushes, secure mode via the master token,
+    # and the room page (same origin) may frame the stream.
+    "SELKIES_SUBFOLDER=/streaming/stream/"
+    "SELKIES_CONTROL_URL=http://127.0.0.1:8082/streaming/stream"
+    "SELKIES_MASTER_TOKEN=${selkiesMaster}"
+    # The broker's room page is framed by RomM's own origin (the streaming UI
+    # embeds the room URL in an iframe).
+    "BROKER_FRAME_ANCESTORS=http://192.168.1.180:3000"
+    # Broker emulator binaries (defaults point at AppRun paths that don't exist
+    # in this image; verified binary names on 2026-12-25).
+    "RPCS3_BIN=/bin/rpcs3"
+    "FLYCAST_BIN=/bin/flycast"
+    "XEMU_BIN=/bin/xemu"
+    "XENIA_BIN=/bin/xenia_edge"
   ];
-  initScript = cumulus.cumulusInit + brokerInit;
+  initScript = cumulus.cumulusInit + wsInit;
 }

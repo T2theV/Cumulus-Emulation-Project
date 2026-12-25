@@ -56,4 +56,35 @@ in
       opentelemetry-api
     ];
   };
+
+  # The room frontend (frontend/ in the same pinned tree): a Vite app built
+  # with npm ci + npm run build. Installed under usr/share/webstation-broker/www
+  # so the merged image tree lands it at the broker's default FRONTEND_DIST
+  # (/usr/share/webstation-broker/www). npm needs a writable HOME and the CA
+  # bundle (node ignores SSL_CERT_FILE) — same pattern as the selkies webclient
+  # build in supporting_files/selkies/default.nix.
+  romm-broker-frontend = prev.stdenvNoCC.mkDerivation {
+    pname = "webstation-broker-frontend";
+    version = "0.18.0";
+    src = prev.fetchFromGitHub {
+      owner = srcJson.owner;
+      repo = srcJson.repo;
+      rev = srcJson.rev;
+      hash = srcJson.hash;
+    };
+    nativeBuildInputs = [ prev.nodejs_22 ];
+    buildCommand = ''
+      export HOME="$TMPDIR/home"
+      mkdir -p "$HOME"
+      export NODE_EXTRA_CA_CERTS="${prev.cacert}/etc/ssl/certs/ca-bundle.crt"
+      cp -r "$src" repo
+      chmod -R u+w repo
+      cd repo/frontend
+      npm ci
+      npm run build
+      mkdir -p "$out/usr/share/webstation-broker/www"
+      cp -r dist/. "$out/usr/share/webstation-broker/www/"
+      test -f "$out/usr/share/webstation-broker/www/index.html"
+    '';
+  };
 }

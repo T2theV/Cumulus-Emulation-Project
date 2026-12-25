@@ -67,6 +67,13 @@
   # Targets layer their first-boot init here; it may call selkies_log and must
   # be best-effort (the session starts regardless).
   initScript ? "",
+
+  # Internal-listener mode (webstation targets): the server listens on
+  # loopback HTTP only (--port 8082, no --public, no basic auth, no HTTPS).
+  # A front proxy (nginx) owns the public port and dials the loopback
+  # listener. The control plane is protected by SELKIES_MASTER_TOKEN
+  # (secure mode) instead of basic auth; the PASSWD requirement is skipped.
+  internalListener ? false,
 }:
 
 let
@@ -169,11 +176,22 @@ let
     # credentials are passed explicitly regardless of how 2.3.1 resolves env
     # vars. Note: the doubled quote before $ escapes Nix interpolation.
     user="''${CUSTOM_USER:-''${USERNAME:-''${USER:-ubuntu}}}"
-    if [ -z "$PASSWD" ]; then
-      echo "start-selkies: PASSWD is required (basic auth is on by default)" >&2
-      exit 1
+
+    # Listener mode. internalListener=1 (webstation targets): loopback HTTP on
+    # 8082, no basic auth, no HTTPS — a front proxy (nginx) owns the public
+    # port and dials this listener; the control plane is protected by
+    # SELKIES_MASTER_TOKEN (secure mode) instead. internalListener=0 (default):
+    # public HTTPS on 3001 with basic auth from PASSWD.
+    internalListener=${if internalListener then "1" else "0"}
+    if [ "$internalListener" = "1" ]; then
+      args=(--port 8082 --master-token "$SELKIES_MASTER_TOKEN")
+    else
+      if [ -z "$PASSWD" ]; then
+        echo "start-selkies: PASSWD is required (basic auth is on by default)" >&2
+        exit 1
+      fi
+      args=(--public --https-port 3001 --basic-auth-user "$user" --basic-auth-password "$PASSWD")
     fi
-    args=(--public --https-port 3001 --basic-auth-user "$user" --basic-auth-password "$PASSWD")
 
     # Logging helper for the optional init hook below.
     selkies_log() { echo "[selkies-init] $*"; }
