@@ -24,6 +24,10 @@ in
     };
     # pyfatx builds libfatx via CMake (build_cffi.py) before the cffi step.
     nativeBuildInputs = [ pp.cffi pp.setuptools pp.wheel prev.cmake ];
+    # The cmake setup hook would otherwise run `cmake ..` in configurePhase
+    # and fail: there is no top-level CMakeLists.txt, the cmake build happens
+    # inside buildPhase via build_cffi.py.
+    dontUseCmakeConfigure = true;
     propagatedBuildInputs = [ pp.cffi ];
   };
 
