@@ -2,7 +2,8 @@
 #
 # No GOW base reuse: standalone dockerTools image running the moonshine
 # GameStream daemon headless. Moonlight clients stream it; the streamable
-# app is Pegasus Frontend, which launches the emulators from /ROMs.
+# apps are Pegasus Frontend (which launches the Roblox/Cordial entry) and
+# the direct-launch "Roblox (Cordial)" tile.
 #
 # Design (user-approved; see plans/cumulus-moonshine-target-plan.md Revision 2):
 # - Bubblewrap pinned to 0.12.0, the version upstream moonshine's flake.lock
@@ -25,9 +26,10 @@
 #   Host GPU must support Vulkan video encoding (e.g. AMD RDNA2+).
 let
   nixpkgs = fetchTarball "https://github.com/NixOS/nixpkgs/tarball/nixos-unstable";
-  # RPCS3 trips nixpkgs' unfree-license check (license resolves to
-  # 'gpl2Only gpl3Plus unfree' on current nixos-unstable), so allow unfree
-  # to keep the emulator set (same set as gowbase.nix) evaluating.
+  # Cordial (Roblox runtime) pulls GTK/WebKitGTK/PipeWire but no unfree
+  # packages on current nixos-unstable; allowUnfree stays set so a floating
+  # nixpkgs drift cannot kill the tree with a license error (same posture
+  # as before, when RPCS3 needed it).
   pkgs = import nixpkgs {
     config.allowUnfree = true;
     overlays = [
@@ -45,19 +47,7 @@ let
 	    };
 	  });
 	})
-	(import ./overlays/xenia-edge-overlay.nix)
-	(import ./overlays/eden-overlay.nix)
-	(import ./overlays/eden-overlay-hash.nix)
-	(import ./overlays/dolphin-emu-overlay.nix)
-	(import ./overlays/dolphin-emu-overlay-hash.nix)
-	(import ./overlays/flycast-overlay.nix)
-	(import ./overlays/flycast-overlay-hash.nix)
-	(import ./overlays/pcsx2-overlay.nix)
-	(import ./overlays/pcsx2-overlay-hash.nix)
-	(import ./overlays/rmg-overlay.nix)
-	(import ./overlays/rmg-overlay-hash.nix)
-	(import ./overlays/rpcs3-overlay.nix)
-	(import ./overlays/rpcs3-overlay-hash.nix)
+	(import ./overlays/cordial-overlay.nix)
  ];};
 
   # Startup script (busybox ash). Store paths are interpolated at evaluation
@@ -296,115 +286,32 @@ let
     [application.env]
     QT_QPA_PLATFORM = "xcb"
 
-    # Direct-launch emulator shortcuts. Each tile boots that emulator's GUI
-    # with no ROM argument, mirroring the Pegasus Applications metadata. The
-    # X11/audio env (DISPLAY, XAUTHORITY, QT_QPA_PLATFORM, PULSE_SERVER) comes
-    # from the image Env plus moonshine's make_envs, so no per-app env is
-    # needed. Boxart reuses the baked standalone covers under /opt/cumulus/app.
+    # Roblox via Cordial (open-source Android-APK runtime, runs the official
+    # Roblox x86-64 build natively). First run downloads the Roblox Android
+    # build into $HOME/.local/share/cordial (the cep-moonshine-home volume,
+    # so it persists across restarts).
     [[application]]
-    title = "RPCS3"
-    command = [ "${pkgs.rpcs3}/bin/rpcs3" ]
-    boxart = "/opt/cumulus/app/art/rpcs3.jpg"
-
-    [[application]]
-    title = "Dolphin"
-    command = [ "${pkgs.dolphin-emu}/bin/dolphin-emu" ]
-    boxart = "/opt/cumulus/app/art/dolphin.jpg"
-
-    [[application]]
-    title = "Eden"
-    command = [ "${pkgs.eden}/bin/eden" ]
-    boxart = "/opt/cumulus/app/art/eden.jpg"
-
-    [[application]]
-    title = "Xenia"
-    command = [ "${pkgs.xenia-edge}/bin/xenia_edge" ]
-    boxart = "/opt/cumulus/app/art/xenia.jpg"
-
-    [[application]]
-    title = "PCSX2"
-    command = [ "${pkgs.pcsx2}/bin/pcsx2-qt" ]
-    boxart = "/opt/cumulus/app/art/pcsx2.jpg"
-
-    [[application]]
-    title = "Flycast"
-    command = [ "${pkgs.flycast}/bin/flycast" ]
-    boxart = "/opt/cumulus/app/art/flycast.jpg"
-
-    [[application]]
-    title = "RMG"
-    command = [ "${pkgs.rmg}/bin/RMG" ]
-    boxart = "/opt/cumulus/app/art/rmg.jpg"
-
-    [[application]]
-    title = "XEMU"
-    command = [ "${pkgs.xemu}/bin/xemu" ]
-    boxart = "/opt/cumulus/app/art/xemu.jpg"
-
-    # Audio-test app: boots xemu so SDL/PulseAudio audio can be verified in
-    # a real streaming session. The audio path only activates once a client
-    # sends RTSP ANNOUNCE, so the test must be run from a Moonlight client,
-    # not the HTTP /launch API.
-    [[application]]
-    title = "xemu-audio-test"
-    command = [ "${pkgs.xemu}/bin/xemu", "-dvd_path", "/ROMs/xbox/GoldenEye - Rogue Agent (USA).iso" ]
-    stdout = "inherit"
-    stderr = "inherit"
+    title = "Roblox (Cordial)"
+    command = [ "${pkgs.cordial}/bin/cordial" ]
   '';
 
-  # Baked Pegasus "Applications" metadata. One entry per emulator: each game's
-  # file: points at the emulator's store-path binary and the collection-level
-  # launch: runs {file.path}, so selecting an entry boots that emulator's GUI
-  # with no ROM argument and no wrapper. Store paths are interpolated at
-  # evaluation time (floating nixpkgs), so they track the pinned emulator
-  # packages across rebuilds -- unlike a hand-written copy on the ROM share.
-  # A game appears in Pegasus when it belongs to a collection and its file:
-  # exists, so no collection-level files: block is needed (matches the
-  # per-platform metadata convention).
+  # Baked Pegasus "Applications" metadata. One entry per streamable app: the
+  # game's file: points at the app's store-path binary and the collection-level
+  # launch: runs {file.path}, so selecting an entry boots that app's GUI
+  # with no wrapper. Store paths are interpolated at evaluation time
+  # (floating nixpkgs), so they track the pinned packages across rebuilds --
+  # unlike a hand-written copy on the ROM share. A game appears in Pegasus
+  # when it belongs to a collection and its file: exists, so no
+  # collection-level files: block is needed (matches the per-platform
+  # metadata convention).
   pegasus-apps-metadata = pkgs.writeText "metadata.pegasus.txt" ''
     collection: Applications
     shortname: app
     launch: {file.path}
 
-    game: Emulators - RPCS3
-    file: ${pkgs.rpcs3}/bin/rpcs3
-    description: RPCS3 is an open-source Sony PlayStation 3 emulator and debugger written in C++.
-    assets.box_front: /opt/cumulus/app/art/rpcs3.jpg
-
-    game: Emulators - Dolphin
-    file: ${pkgs.dolphin-emu}/bin/dolphin-emu
-    description: Dolphin is an open-source emulator for Nintendo GameCube and Wii.
-    assets.box_front: /opt/cumulus/app/art/dolphin.jpg
-
-    game: Emulators - Eden
-    file: ${pkgs.eden}/bin/eden
-    description: Eden is a high-performance, homebrew-focused Nintendo Switch emulator.
-    assets.box_front: /opt/cumulus/app/art/eden.jpg
-
-    game: Emulators - Xenia
-    file: ${pkgs.xenia-edge}/bin/xenia_edge
-    description: Xenia is an experimental Xbox 360 emulator.
-    assets.box_front: /opt/cumulus/app/art/xenia.jpg
-
-    game: Emulators - PCSX2
-    file: ${pkgs.pcsx2}/bin/pcsx2-qt
-    description: PCSX2 is a free and open-source PlayStation 2 emulator.
-    assets.box_front: /opt/cumulus/app/art/pcsx2.jpg
-
-    game: Emulators - Flycast
-    file: ${pkgs.flycast}/bin/flycast
-    description: Flycast is a self-contained emulator for Dreamcast, Naomi and Atomiswave.
-    assets.box_front: /opt/cumulus/app/art/flycast.jpg
-
-    game: Emulators - RMG
-    file: ${pkgs.rmg}/bin/RMG
-    description: RMG is a Nintendo 64 emulator for Linux.
-    assets.box_front: /opt/cumulus/app/art/rmg.jpg
-
-    game: Emulators - XEMU
-    file: ${pkgs.xemu}/bin/xemu
-    description: xemu is an open-source Xbox emulator based on QEMU.
-    assets.box_front: /opt/cumulus/app/art/xemu.jpg
+    game: Roblox
+    file: ${pkgs.cordial}/bin/cordial
+    description: Roblox, played natively on Linux through Cordial (open-source runtime for Roblox's official Android build).
   '';
 in
 pkgs.dockerTools.buildLayeredImage {
@@ -443,16 +350,8 @@ pkgs.dockerTools.buildLayeredImage {
     pkgs.busybox
     pkgs.dockerTools.usrBinEnv
 
-    # The emulators for this image (same set as gowbase.nix).
-    # Package: ./emus/xenia-edge/xenia-edge.nix (overlay: ./overlays/xenia-edge-overlay.nix).
-    pkgs.xenia-edge
-    pkgs.eden
-    pkgs.dolphin-emu
-    pkgs.flycast
-    pkgs.rpcs3
-    pkgs.xemu
-    pkgs.rmg
-    pkgs.pcsx2
+    # The streamable app: Cordial runs Roblox natively (see the overlay).
+    pkgs.cordial
 
     # Baked filesystem layout: runtime dirs, user/group entries, GPU symlinks,
     # busybox applet symlinks, and the startup script + config.
@@ -485,19 +384,6 @@ pkgs.dockerTools.buildLayeredImage {
       # Pegasus at this dir via game_dirs.txt.
       mkdir -p $out/opt/cumulus/app
       cp ${pegasus-apps-metadata} $out/opt/cumulus/app/metadata.pegasus.txt
-      # Per-emulator boxart for the Pegasus Applications cards (from the user's
-      # icon-branch uploads: Dolphin, Xenia, RPCS3, Eden, PCSX2, RMG, XEMU).
-      # Baked next to the metadata so the assets.box_front: paths resolve
-      # inside the image.
-      mkdir -p $out/opt/cumulus/app/art
-      cp ${./supporting_files/pegasus/art/dolphin.jpg} $out/opt/cumulus/app/art/dolphin.jpg
-      cp ${./supporting_files/pegasus/art/xenia.jpg} $out/opt/cumulus/app/art/xenia.jpg
-      cp ${./supporting_files/pegasus/art/rpcs3.jpg} $out/opt/cumulus/app/art/rpcs3.jpg
-      cp ${./supporting_files/pegasus/art/eden.jpg} $out/opt/cumulus/app/art/eden.jpg
-      cp ${./supporting_files/pegasus/art/pcsx2.jpg} $out/opt/cumulus/app/art/pcsx2.jpg
-      cp ${./supporting_files/pegasus/art/rmg.jpg} $out/opt/cumulus/app/art/rmg.jpg
-      cp ${./supporting_files/pegasus/art/xemu.jpg} $out/opt/cumulus/app/art/xemu.jpg
-      cp ${./supporting_files/pegasus/art/flycast.jpg} $out/opt/cumulus/app/art/flycast.jpg
       chmod 755 $out/opt/moonshine/start.sh
     '')
 
@@ -547,8 +433,8 @@ pkgs.dockerTools.buildLayeredImage {
       "XAUTHORITY=/home/moonshine/.Xauthority"
       "QT_QPA_PLATFORM=xcb"
       "PULSE_SERVER=unix:/run/user/1000/moonshine/pulse/native"
-      # Make emulator/pegasus/moonshine binaries resolvable by bare name.
-      "PATH=${pkgs.busybox}/bin:${pkgs.moonshine}/bin:${pkgs.pegasus-frontend}/bin:${pkgs.p7zip}/bin:${pkgs.xenia-edge}/bin:${pkgs.eden}/bin:${pkgs.dolphin-emu}/bin:${pkgs.flycast}/bin:${pkgs.rpcs3}/bin:${pkgs.xemu}/bin:${pkgs.rmg}/bin:${pkgs.pcsx2}/bin:/bin:/usr/bin:/usr/local/bin"
+      # Make cordial/pegasus/moonshine binaries resolvable by bare name.
+      "PATH=${pkgs.busybox}/bin:${pkgs.moonshine}/bin:${pkgs.pegasus-frontend}/bin:${pkgs.p7zip}/bin:${pkgs.cordial}/bin:/bin:/usr/bin:/usr/local/bin"
     ];
   };
 }
