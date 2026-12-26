@@ -1,8 +1,9 @@
 # webstation.nix — TARGET: the RomM webstation streaming image.
 #
-# The selkies target image (same emulator set, Pegasus frontend, cumulus init)
-# PLUS the romm-broker session broker, so a running RomM instance can drive
-# the emulators in this image over the Selkies/WebRTC route.
+# The selkies target image (same emulator set, cumulus init) PLUS the
+# romm-broker session broker, so a running RomM instance can drive the
+# emulators in this image over the Selkies/WebRTC route. No desktop frontend:
+# the session is a keep-alive the broker launches emulators into (2026-12-26).
 #
 # Topology (mirrors the upstream romm-broker docker image, 2026-12-25):
 #   nginx (container port 3000, published by the caller) is the single public
@@ -24,10 +25,14 @@
 #
 # Runtime contract (single public port; adjustments applied 2026-12-25):
 #   docker run -d --name cep-webstation --shm-size=2g -p 3010:3000 \
-#     --device /dev/dri/renderD128 --device /dev/dri/card0 \
+#     --user 1000:1000 --group-add 992 --group-add 44 --group-add 29 \
+#     --device /dev/dri/renderD128 --device /dev/dri/card1 \
 #     -v /home/tim/storage/games:/ROMs \
 #     -v /home/tim/storage/romshare:/romm/library:ro \
 #     ghcr.io/t2thev/cumulus-emulation-project:webstation
+# (group-add: render/video/audio GIDs on the homelab host; without them the
+# non-root session cannot open the GPU or the sound card. card1 is the amdgpu
+# card on the homelab host — card0 is the QXL virtual card and is useless.)
 #   - Port 3000 (container): the nginx front — room UI, broker API/WS, stream.
 #   - /ROMs: firmware install source for the cumulus init (bios/ps3, ...).
 #   - /romm/library: mount the RomM library (platform-slug folders) here; the
@@ -148,12 +153,21 @@ import ./supporting_files/selkies/default.nix {
   inherit pkgs;
   name = "ghcr.io/t2thev/cumulus-emulation-project";
   tag = "webstation";
-  defaultSession = "pegasus-fe";
+  # No desktop frontend: the session is a keep-alive the broker launches
+  # emulators into (SELKIES_AUTOSTART overrides it per-container).
+  defaultSession = "sleep infinity";
   # Loopback-only selkies behind the nginx front (see topology above).
   internalListener = true;
   extraContents = [
-    # Frontend: the default session of the target image.
-    pkgs.pegasus-frontend
+    # Audio: for an isolated session selkies starts its own sound server by
+    # searching PATH (crates/selkies/src/commands/session.rs, sound()): the
+    # first of PipeWire (+ wireplumber + pipewire-pulse) and PulseAudio that
+    # comes up; dbus-daemon gives the session a bus. Without any of them the
+    # session is silent ("no sound server came up", observed 2026-12-26).
+    pkgs.pipewire        # pipewire + pipewire-pulse
+    pkgs.wireplumber     # the PipeWire session manager sound() looks for
+    pkgs.pulseaudio      # fallback sound server (module-always-sink)
+    pkgs.dbus            # session/system buses
     # The emulator set (repo overlays; closures land under /nix/store inside
     # the image; merged-tree symlinks resolve against them).
     pkgs.xenia-edge
