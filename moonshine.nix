@@ -316,7 +316,7 @@ let
 in
 pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/t2thev/cumulus-emulation-project";
-  tag = "moonshine";
+  tag = "Roblox";
   contents = [
     # Streaming server + its sandbox (bubblewrap pinned to 0.12.0, matching the
     # upstream moonshine flake) + Xwayland. moonshine's nixpkgs wrapper also
