@@ -162,12 +162,15 @@ import ./supporting_files/selkies/default.nix {
     # Audio: for an isolated session selkies starts its own sound server by
     # searching PATH (crates/selkies/src/commands/session.rs, sound()): the
     # first of PipeWire (+ wireplumber + pipewire-pulse) and PulseAudio that
-    # comes up; dbus-daemon gives the session a bus. Without any of them the
-    # session is silent ("no sound server came up", observed 2026-12-26).
+    # comes up. Without any of them the session is silent ("no sound server
+    # came up", observed 2026-12-26). dbus is deliberately NOT included:
+    # nixpkgs ships an empty /etc/dbus-1/session.conf stub and dbus-daemon
+    # 1.16.6 then fails ("needs one or more <listen> elements"), which makes
+    # selkies wrap the desktop in dbus-run-session and loop it (exit 127).
+    # pipewire serves audio fine without a bus (verified 2026-12-26).
     pkgs.pipewire        # pipewire + pipewire-pulse
     pkgs.wireplumber     # the PipeWire session manager sound() looks for
     pkgs.pulseaudio      # fallback sound server (module-always-sink)
-    pkgs.dbus            # session/system buses
     # The emulator set (repo overlays; closures land under /nix/store inside
     # the image; merged-tree symlinks resolve against them).
     pkgs.xenia-edge
