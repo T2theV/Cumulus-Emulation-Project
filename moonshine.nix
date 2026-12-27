@@ -273,7 +273,7 @@ let
   # mismatch. The startup script seeds this into
   # $HOME/.config/moonshine/config.toml at boot.
   moonshine-config = pkgs.writeText "moonshine-config.toml" ''
-    name = "Cumulus Moonshine"
+    name = "Roblox"
 
     [[application]]
     title = "Pegasus"
