@@ -429,6 +429,15 @@ pkgs.dockerTools.buildLayeredImage {
       # The closure has no default CA store, so without this every HTTPS
       # connection fails certificate verification (Roblox, github, ...).
       "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+      # Vulkan ICD selection: the image ships every Mesa ICD (virtio,
+      # panfrost, nouveau, intel, ...). The loader probes each one at every
+      # device enumeration; the virtio/panfrost ICDs try to connect to the
+      # vdrm (virtual DRM) backend, find no virtio-gpu device and no vpipe
+      # socket, and spam "MESA: ... failed to connect to vdrm backend" on
+      # every probe. Restrict the loader to the ICDs this host actually has:
+      # RADV (the AMD GPU) and llvmpipe (software fallback). Update this
+      # list if the GPU changes.
+      "VK_DRIVER_FILES=/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json:/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json"
       # Gadget firmware installers skip the Foot window (no foot in image).
       "CUMULUS_FW_NO_FOOT=1"
       # X11/audio environment for GUI processes started OUTSIDE a moonshine
