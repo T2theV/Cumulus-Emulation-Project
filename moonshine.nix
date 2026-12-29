@@ -346,6 +346,12 @@ pkgs.dockerTools.buildLayeredImage {
     pkgs.glibcLocales
     pkgs.fontconfig
 
+    # CA bundle for outbound TLS verification: the NixOS closure ships no CA
+    # store, so every HTTPS handshake (Roblox CDN, website, launcher updates)
+    # fails certificate verification. SSL_CERT_FILE below points at this
+    # bundle; OpenSSL/Python/curl all honour it.
+    pkgs.cacert
+
     # Busybox: sh + core utilities (replaces coreutils/bash/gnused/etc.).
     pkgs.busybox
     pkgs.dockerTools.usrBinEnv
@@ -415,6 +421,10 @@ pkgs.dockerTools.buildLayeredImage {
       "TZ=America/Chicago"
       "LANG=en_US.UTF-8"
       "LOCALE_ARCHIVE=${pkgs.glibcLocales}/lib/locale/locale-archive"
+      # Outbound TLS verification: OpenSSL/Python/curl honour SSL_CERT_FILE.
+      # The closure has no default CA store, so without this every HTTPS
+      # connection fails certificate verification (Roblox, github, ...).
+      "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
       # Gadget firmware installers skip the Foot window (no foot in image).
       "CUMULUS_FW_NO_FOOT=1"
       # X11/audio environment for GUI processes started OUTSIDE a moonshine
