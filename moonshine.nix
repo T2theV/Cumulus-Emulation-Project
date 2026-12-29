@@ -92,9 +92,13 @@ let
       eval `${pkgs.dbus}/bin/dbus-launch --sh-syntax` 2>/dev/null || true
     fi
 
-    # Seed the moonshine config (cp -n preserves user edits across restarts).
+    # Seed the moonshine config. Overwrite, not cp -n: the app commands carry
+    # nix store paths that drift on every rebuild (floating nixpkgs), so a
+    # persisted copy points at GC'd paths and apps exit 127 ("command could
+    # not be started"). The file is image-generated, so there are no user
+    # edits to preserve.
     mkdir -p "$HOME/.config/moonshine"
-    cp -n /opt/moonshine/config.toml "$HOME/.config/moonshine/config.toml" 2>/dev/null || true
+    cp -f /opt/moonshine/config.toml "$HOME/.config/moonshine/config.toml" 2>/dev/null || true
 
     # ---- Pegasus game_dirs.txt: scan the baked Applications metadata ------
     # The emulator-GUI launcher metadata is baked into the image at
